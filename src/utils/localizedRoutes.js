@@ -109,7 +109,24 @@ export const pollPathPrefix = (locale = 'es') =>
 export const artistPathPrefix = (locale = 'es') =>
   resolvePollLocale(locale) === 'en' ? PREFIX.artist.en : PREFIX.artist.es
 
-/** Actualiza la URL del navegador al idioma actual sin recargar. */
+/** Detecta el idioma implícito en una ruta localizada (`/votacion` vs `/poll`, `/votaciones` vs `/polls`). */
+export const localeFromPath = (pathname = '/') => {
+  const path = stripAppBase(String(pathname || '/').split('?')[0].split('#')[0] || '/')
+  const parts = path.split('/').filter(Boolean)
+  if (!parts.length) return null
+
+  if (parts[0] === 'votacion' || parts[0] === 'artista') return 'es'
+  if (parts[0] === 'poll' || parts[0] === 'artist') return 'en'
+
+  for (const paths of Object.values(STATIC_ROUTES)) {
+    if (paths.es === paths.en) continue
+    if (path === paths.es) return 'es'
+    if (path === paths.en) return 'en'
+  }
+  return null
+}
+
+/** Actualiza la URL del navegador al idioma actual sin recargar ni desmontar la vista. */
 export const syncLocalizedLocation = (locale = 'es') => {
   if (typeof window === 'undefined') return
   try {
@@ -121,7 +138,6 @@ export const syncLocalizedLocation = (locale = 'es') => {
     const nextPath = localizePath(url.pathname, locale)
     if (nextPath !== url.pathname) {
       window.history.replaceState({}, '', `${nextPath}${url.search}${url.hash}`)
-      window.dispatchEvent(new PopStateEvent('popstate'))
     }
   } catch {
     // ignore

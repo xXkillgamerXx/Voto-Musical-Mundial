@@ -27,6 +27,12 @@ enum RoundType {
   versus
 }
 
+enum CommentStatus {
+  approved
+  pending
+  rejected
+}
+
 model User {
   id                         BigInt           @id @default(autoincrement())
   firebaseUid                String?          @unique @map("firebase_uid")
@@ -360,23 +366,28 @@ model DailyReward {
 }
 
 model Comment {
-  id             BigInt   @id @default(autoincrement())
-  pollId         BigInt   @map("poll_id")
-  userId         BigInt?  @map("user_id")
-  displayName    String   @map("display_name")
-  photoUrl       String?  @map("photo_url")
+  id             BigInt        @id @default(autoincrement())
+  pollId         BigInt        @map("poll_id")
+  userId         BigInt?       @map("user_id")
+  displayName    String        @map("display_name")
+  photoUrl       String?       @map("photo_url")
   text           String
   gif            Json?
-  botCampaignId  BigInt?  @map("bot_campaign_id")
-  reactionsCount Int      @default(0) @map("reactions_count")
-  createdAt      DateTime @default(now()) @map("created_at")
-  deletedAt      DateTime? @map("deleted_at")
+  status         CommentStatus @default(approved)
+  moderatedAt    DateTime?     @map("moderated_at")
+  moderatedBy    String?       @map("moderated_by")
+  botCampaignId  BigInt?       @map("bot_campaign_id")
+  reactionsCount Int           @default(0) @map("reactions_count")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  deletedAt      DateTime?     @map("deleted_at")
 
   poll           Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
   user           User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
   reactions      CommentReaction[]
 
   @@index([pollId, createdAt])
+  @@index([pollId, status, createdAt])
+  @@index([status, createdAt])
   @@index([pollId, reactionsCount, createdAt])
   @@index([botCampaignId])
   @@index([userId, createdAt])

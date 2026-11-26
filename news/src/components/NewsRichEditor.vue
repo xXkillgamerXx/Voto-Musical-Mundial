@@ -2,6 +2,7 @@
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { uploadAdminImage } from '../../../src/services/api/adminApi'
 import { compressImageFile, slugifyImageBase } from '../lib/compressImage'
+import { compressVideoFile, NEWS_VIDEO_MAX_BYTES, NEWS_VIDEO_SOFT_BYTES } from '../lib/compressVideo'
 import {
   collapseNewsEmbeds,
   editorEmbedHtml,
@@ -21,6 +22,7 @@ const editor = ref<HTMLElement | null>(null)
 const htmlBox = ref<HTMLTextAreaElement | null>(null)
 const uploading = ref(false)
 const uploadError = ref('')
+const uploadStatus = ref('')
 /** Ignore model→DOM sync while we push DOM→model (or programmatic model writes). */
 let skipWatch = false
 let syncEpoch = 0
@@ -634,17 +636,43 @@ const assertVideoHasPicture = (file: File) =>
 const insertUploadedMedia = async (file: File, opts?: { askSeo?: boolean }) => {
   uploading.value = true
   uploadError.value = ''
+  uploadStatus.value = ''
   const saved = captureSelection()
   const before = editorSnapshot()
   try {
     if (file.type.startsWith('video/')) {
       await assertVideoHasPicture(file)
+      if (file.size > NEWS_VIDEO_MAX_BYTES) {
+        throw new Error(
+          `El video pesa ${(file.size / (1024 * 1024)).toFixed(1)} MB. El máximo es ${Math.round(NEWS_VIDEO_MAX_BYTES / (1024 * 1024))} MB.`,
+        )
+      }
     }
     const titleBase = slugifyImageBase(props.defaultAlt || '', 'imagen-noticia')
-    const prepared =
-      file.type.startsWith('image/') && !file.type.includes('gif')
-        ? await compressImageFile(file, { maxEdge: 1600, targetBytes: 220_000, fileNameBase: titleBase })
-        : file
+    let prepared = file
+    if (file.type.startsWith('image/') && !file.type.includes('gif')) {
+      uploadStatus.value = 'Comprimiendo imagen…'
+      prepared = await compressImageFile(file, {
+        maxEdge: 1600,
+        targetBytes: 220_000,
+        fileNameBase: titleBase,
+      })
+    } else if (file.type.startsWith('video/') && file.size > NEWS_VIDEO_SOFT_BYTES) {
+      uploadStatus.value = 'Comprimiendo video… esto puede tardar un momento'
+      prepared = await compressVideoFile(file, {
+        targetBytes: NEWS_VIDEO_SOFT_BYTES,
+        maxWidth: 1280,
+        onProgress: (ratio) => {
+          uploadStatus.value = `Comprimiendo video… ${Math.round(ratio * 100)}%`
+        },
+      })
+      if (prepared.size > NEWS_VIDEO_MAX_BYTES) {
+        throw new Error(
+          `Después de comprimir sigue en ${(prepared.size / (1024 * 1024)).toFixed(1)} MB. Sube un video más corto o en 720p.`,
+        )
+      }
+    }
+    uploadStatus.value = 'Subiendo…'
     const uploaded = await uploadWithRetry(prepared)
     const url = uploaded.path || uploaded.url
     if (!url) throw new Error('La subida no devolvió URL.')
@@ -697,6 +725,7 @@ const insertUploadedMedia = async (file: File, opts?: { askSeo?: boolean }) => {
     restoreSelection(saved)
   } finally {
     uploading.value = false
+    uploadStatus.value = ''
   }
 }
 
@@ -793,7 +822,7 @@ onMounted(() => {
         <span></span>
         <button type="button" title="Enlace" @mousedown.prevent @click="addLink">Link</button>
         <button type="button" title="Pegar enlace de YouTube u otro embed" @mousedown.prevent @click="addEmbed">Embed</button>
-        <button type="button" title="Insertar foto, GIF o video (mp4/webm)" :disabled="uploading" @mousedown.prevent @click="addImage">
+        <button type="button" title="Insertar foto, GIF o video (mp4/webm). Videos grandes se comprimen solos." :disabled="uploading" @mousedown.prevent @click="addImage">
           {{ uploading ? '…' : 'Foto/Video' }}
         </button>
         <button type="button" title="Quitar formato" @mousedown.prevent @click="run('removeFormat')">Tx</button>
@@ -820,6 +849,7 @@ onMounted(() => {
         </button>
       </div>
     </div>
+    <p v-if="uploadStatus" class="na-wp-status" role="status">{{ uploadStatus }}</p>
     <p v-if="uploadError" class="na-wp-error" role="alert">{{ uploadError }}</p>
     <p v-if="mode === 'visual'" class="na-wp-hint">
       Escribe aquí como se verá la noticia. Arrastra ⠿ para mover foto/video. Enter = nuevo párrafo.

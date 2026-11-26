@@ -272,22 +272,23 @@ export class NewsService {
     const fallback = [...pool, ...viral.items, ...kpop.items];
     const above = new Set<string>();
     const spotlight = take(pool, 2, above);
-    // Fill Trending before Latest cards, and keep topping up to 5 so a
-    // short 48h/viral hit does not leave the rail almost empty.
+    // Latest news must keep the freshest posts after the hero. Trending used to
+    // fill first from the same pool and "stole" new notes, leaving cards on older days.
+    const cards = take(pool, 8, above);
     const takeMore = (items: typeof latest.items, need: number, bag: Set<string>) => {
       if (need <= 0) return [] as typeof latest.items;
       return take(items, need, bag);
     };
+    // Prefer 48h popular / viral for the rail; only then backfill from leftover pool.
     let trends = take(trendingPool, 5, above);
     trends = [...trends, ...takeMore(viral.items, 5 - trends.length, above)];
     trends = [...trends, ...takeMore(fallback, 5 - trends.length, above)];
     if (trends.length < 5) {
-      const soft = new Set(spotlight.map((item) => item.id));
+      const soft = new Set([...spotlight, ...cards].map((item) => item.id));
       const extra = takeMore(fallback, 5 - trends.length, soft);
       trends = [...trends, ...extra];
       for (const item of extra) above.add(item.id);
     }
-    const cards = take(pool, 8, above);
     const entertainment = take(
       [...kpop.items, ...viral.items, ...fallback],
       4,

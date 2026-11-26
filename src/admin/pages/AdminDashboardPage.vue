@@ -2,6 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AdminArtistFormView from '../components/AdminArtistFormView.vue'
 import AdminArtistsView from '../components/AdminArtistsView.vue'
+import AdminCommentsView from '../components/AdminCommentsView.vue'
+import AdminCommentsGlobalActionsView from '../components/AdminCommentsGlobalActionsView.vue'
+import AdminCommentsPollView from '../components/AdminCommentsPollView.vue'
+import AdminCommentsQueueView from '../components/AdminCommentsQueueView.vue'
 import AdminContentReportsView from '../components/AdminContentReportsView.vue'
 import AdminDashboardView from '../components/AdminDashboardView.vue'
 import AdminForumView from '../components/AdminForumView.vue'
@@ -43,6 +47,10 @@ const isPollDetailView = computed(() => /^\/admin\/votaciones\/[^/]+$/.test(curr
 const pollActionId = computed(() => currentPath.split('/')[3] || '')
 const roundActionId = computed(() => currentPath.split('/')[5] || '')
 const isForumView = computed(() => currentPath === '/admin/foro')
+const isCommentsView = computed(() => currentPath === '/admin/comentarios')
+const isCommentsActionsView = computed(() => currentPath === '/admin/comentarios/acciones')
+const isCommentsQueueView = computed(() => currentPath === '/admin/comentarios/cola')
+const isCommentsPollView = computed(() => /^\/admin\/comentarios\/votacion\/[^/]+$/.test(currentPath))
 const isNewsView = computed(() => currentPath === '/admin/noticias')
 const isNewsCreateView = computed(() => currentPath === '/admin/noticias/crear')
 const isNewsEditView = computed(() => currentPath.startsWith('/admin/noticias/editar/'))
@@ -130,6 +138,22 @@ const pageTitle = computed(() => {
     return 'Foro'
   }
 
+  if (isCommentsActionsView.value) {
+    return 'Acciones de comentarios'
+  }
+
+  if (isCommentsQueueView.value) {
+    return 'Cola de moderación'
+  }
+
+  if (isCommentsPollView.value) {
+    return 'Moderar comentarios'
+  }
+
+  if (isCommentsView.value) {
+    return 'Comentarios'
+  }
+
   if (isUserProfileView.value) {
     return 'Perfil de usuario'
   }
@@ -193,7 +217,7 @@ const hasAdminAccess = ref(false)
 const currentUser = ref(null)
 const avatarImageFailed = ref(false)
 const isMobileNavOpen = ref(false)
-const navCounts = ref({ openAlerts: 0, pendingDenuncias: 0 })
+const navCounts = ref({ openAlerts: 0, pendingDenuncias: 0, pendingComments: 0 })
 
 const navBadge = (item) => {
   if (!item.badgeKey) return 0
@@ -204,7 +228,7 @@ const loadNavCounts = async () => {
   try {
     navCounts.value = await getAdminNavCounts()
   } catch {
-    navCounts.value = { openAlerts: 0, pendingDenuncias: 0 }
+    navCounts.value = { openAlerts: 0, pendingDenuncias: 0, pendingComments: 0 }
   }
 }
 
@@ -226,6 +250,7 @@ const navItems = [
   { label: 'Artistas', href: '/admin/artistas', icon: 'fa-solid fa-microphone-lines' },
   { label: 'Noticias', href: '/admin/noticias', icon: 'fa-solid fa-newspaper' },
   { label: 'Foro', href: '/admin/foro', icon: 'fa-solid fa-comments' },
+  { label: 'Comentarios', href: '/admin/comentarios', icon: 'fa-solid fa-comment-dots', badgeKey: 'pendingComments' },
   { label: 'Misiones', href: '/admin/misiones', icon: 'fa-solid fa-bullseye' },
   { label: 'Notificaciones', href: '/admin/notificaciones', icon: 'fa-solid fa-bell' },
   { label: 'Correo', href: '/admin/correo', icon: 'fa-solid fa-envelope' },
@@ -538,6 +563,10 @@ onUnmounted(() => {
           <AdminPushNotificationsView v-else-if="isPushNotificationsView" />
           <AdminMailView v-else-if="isMailView" />
           <AdminNotificationCampaignsView v-else-if="isNotificationCampaignsView" />
+          <AdminCommentsGlobalActionsView v-else-if="isCommentsActionsView" />
+          <AdminCommentsQueueView v-else-if="isCommentsQueueView" />
+          <AdminCommentsPollView v-else-if="isCommentsPollView" />
+          <AdminCommentsView v-else-if="isCommentsView" />
           <AdminModerationView v-else-if="isModerationView" />
           <AdminDictionaryView v-else-if="isDictionaryView" />
           <AdminContentReportsView v-else-if="isContentReportsView" />

@@ -162,6 +162,37 @@ export const updateModerationDictionary = (body) =>
   adminRequest('/moderation/dictionary', { method: 'PUT', body })
 export const testModerationDictionary = (text) =>
   adminRequest('/moderation/dictionary/test', { method: 'POST', body: { text } })
+export const getModerationComments = ({ status = 'pending', pollId = '', page = 1, limit = 25 } = {}) => {
+  const params = new URLSearchParams()
+  if (status) params.set('status', String(status))
+  if (pollId) params.set('pollId', String(pollId))
+  params.set('page', String(page))
+  params.set('limit', String(limit))
+  return adminRequest(`/moderation/comments?${params.toString()}`)
+}
+export const getModerationCommentsSummary = () => adminRequest('/moderation/comments-summary')
+export const setPollCommentsMode = (pollId, mode) =>
+  adminRequest(`/moderation/polls/${encodeURIComponent(pollId)}/comments-mode`, {
+    method: 'PUT',
+    body: { mode },
+  })
+export const setAllPollsCommentsMode = (mode) =>
+  adminRequest('/moderation/comments-mode-all', { method: 'PUT', body: { mode } })
+export const hideAllComments = () =>
+  adminRequest('/moderation/comments/hide-all', { method: 'POST', body: {} })
+export const hideAllPollComments = (pollId) =>
+  adminRequest(`/moderation/polls/${encodeURIComponent(pollId)}/comments/hide-all`, {
+    method: 'POST',
+    body: {},
+  })
+export const bulkModerateComments = (ids, action) =>
+  adminRequest('/moderation/comments/bulk', { method: 'POST', body: { ids, action } })
+export const approveModerationComment = (id) =>
+  adminRequest(`/moderation/comments/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} })
+export const rejectModerationComment = (id) =>
+  adminRequest(`/moderation/comments/${encodeURIComponent(id)}/reject`, { method: 'POST', body: {} })
+export const deleteModerationComment = (id) =>
+  adminRequest(`/moderation/comments/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
 export const getAdminPushUsers = (search = '', limit = 50) =>
   adminRequest(`/push/users?search=${encodeURIComponent(search)}&limit=${limit}`)

@@ -124,6 +124,8 @@ const setJsonLd = (id: string, data: object | null) => {
 export type NewsSeoInput = {
   type?: 'website' | 'article' | 'profile'
   title: string
+  /** Override Open Graph / Twitter title (browser tab still uses title). */
+  shareTitle?: string
   description?: string
   path?: string
   image?: string | null
@@ -171,7 +173,8 @@ export const applyNewsSeo = (input: NewsSeoInput) => {
       .trim() || title
   // Browser tab keeps brand; share cards use article title only (description already carries the dek).
   const tabTitle = cleanTitle.includes('Music Mundial') ? cleanTitle : `${cleanTitle} — ${SITE_NAME}`
-  const shareTitle = type === 'article' ? cleanTitle : tabTitle
+  const shareOverride = cleanText(input.shareTitle || '')
+  const shareTitle = shareOverride || (type === 'article' ? cleanTitle : tabTitle)
   document.title = tabTitle
   document.documentElement.lang = locale
   setCanonical(url)

@@ -2,6 +2,7 @@ const EMBED_RE = /\[embed(?:\s+[^\]]*)?\]\s*(https?:\/\/[^[\s<]+?)\s*\[\/embed\]
 const TWEET_RE = /(?:twitter|x)\.com\/(?:[^/\s]+\/status|i\/web\/status)\/(\d+)/i
 const YOUTUBE_RE =
   /(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([\w-]{11})/i
+const TIKTOK_VIDEO_RE = /tiktok\.com\/@([\w.-]+)\/video\/(\d+)/i
 
 const escapeAttr = (value: string) =>
   String(value || '')
@@ -54,6 +55,22 @@ const youtubeHtml = (id: string) =>
 const linkHtml = (url: string) =>
   `<p class="embed-link"><a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeAttr(url)}</a></p>`
 
+/** TikTok canonical video (drops tracking query like ?is_from_webapp=1). */
+const tiktokInfo = (raw: string) => {
+  const match = cleanUrl(raw).match(TIKTOK_VIDEO_RE)
+  if (!match) return null
+  const user = match[1]
+  const id = match[2]
+  return { user, id, href: `https://www.tiktok.com/@${user}/video/${id}` }
+}
+
+/** TikTok official player (same iframe as its oEmbed). No external script needed. */
+const tiktokHtml = (raw: string) => {
+  const info = tiktokInfo(raw)
+  if (!info) return linkHtml(cleanUrl(raw))
+  return `<div class="tt-embed"><iframe class="tt-frame" src="https://www.tiktok.com/player/v1/${escapeAttr(info.id)}?embed_from=oembed&amp;music_info=1&amp;description=1" title="TikTok de @${escapeAttr(info.user)}" width="325" height="578" loading="lazy" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><p class="tt-link"><a href="${escapeAttr(info.href)}" target="_blank" rel="noopener noreferrer">Ver en TikTok · @${escapeAttr(info.user)}</a></p></div>`
+}
+
 export const isEmbeddableUrl = (raw: string) => {
   const url = cleanUrl(raw)
   return Boolean(
@@ -97,6 +114,10 @@ export const editorEmbedHtml = (raw: string) => {
   }
   if (tweetId(href)) {
     return `<div class="na-embed na-tweet-embed na-media-block" contenteditable="false" data-embed="${escapeAttr(href)}">${embedToolbar('Tweet')}${twitterHtml(href)}</div>`
+  }
+  const tiktok = tiktokInfo(href)
+  if (tiktok) {
+    return `<div class="na-embed na-tweet-embed na-media-block" contenteditable="false" data-embed="${escapeAttr(tiktok.href)}">${embedToolbar('TikTok')}${tiktokHtml(tiktok.href)}</div>`
   }
   const label = /tiktok\.com/i.test(href)
     ? 'TikTok'
@@ -245,6 +266,7 @@ export const embedHtmlForUrl = (raw: string) => {
   if (tweetId(url)) return twitterHtml(url)
   const video = youtubeId(url)
   if (video) return youtubeHtml(video)
+  if (tiktokInfo(url)) return tiktokHtml(url)
   return linkHtml(url)
 }
 
@@ -281,13 +303,19 @@ export const preserveTextLineBreaks = (html: string) => {
     .join('')
 }
 
+/** Remove editor-only toolbars (⠿ label ↑ ↓ ×) from public HTML. */
+const stripEditorChrome = (html: string) =>
+  String(html || '').replace(/<div\b[^>]*\bna-media-toolbar\b[^>]*>[\s\S]*?<\/div>/gi, '')
+
 export const expandNewsEmbeds = (html: string) =>
   preserveTextLineBreaks(
     dedupeYoutubeEmbeds(
       normalizeYoutubeIframes(
         expandBareMedia(
           expandEditorPlaceholders(
-            expandWpCaptions(String(html || '').replace(EMBED_RE, (_match, url) => embedHtmlForUrl(url))),
+            expandWpCaptions(
+              stripEditorChrome(String(html || '')).replace(EMBED_RE, (_match, url) => embedHtmlForUrl(url)),
+            ),
           ),
         ),
       ),

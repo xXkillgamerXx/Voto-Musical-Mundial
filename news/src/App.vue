@@ -770,7 +770,7 @@ onUnmounted(() => {
         <a :href="categoryHref(siteLocale, 'viral')" @click="closeMenu">{{ txt('navEntertainment') }}</a>
         <a :href="categoryHref(siteLocale, 'celebridades')" @click="closeMenu">{{ txt('navPopular') }}</a>
         <a :href="loc('/series')" @click="closeMenu">{{ txt('navSeries') }}</a>
-        <a href="/vote/" @click="closeMenu">{{ txt('navVote') }}</a>
+        <a :href="siteLocale === 'es' ? '/vote/?lang=es' : '/vote/?lang=en'" @click="closeMenu">{{ txt('navVote') }}</a>
         <a v-if="FORUM_ENABLED" :class="{ active: newsPage.name === 'forum' }" :href="loc('/forum')" @click="closeMenu">{{ txt('navForum') }}</a>
         <template v-if="!isSignedIn">
           <button class="nav-auth" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
@@ -1399,7 +1399,7 @@ onUnmounted(() => {
         <a :href="loc('/kpop')">K-POP</a>
         <a :href="loc('/k-drama')">K-Dramas</a>
         <a :href="categoryHref(siteLocale, 'celebridades')">{{ txt('celebrities') }}</a>
-        <a href="/vote/">{{ txt('navVote') }}</a>
+        <a :href="siteLocale === 'es' ? '/vote/?lang=es' : '/vote/?lang=en'">{{ txt('navVote') }}</a>
         <a v-if="FORUM_ENABLED" :href="loc('/forum')">{{ txt('navForum') }}</a>
       </nav>
       <nav class="foot-col foot-sitemap" :aria-label="txt('footerSitemap')">

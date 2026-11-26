@@ -1,5 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { CommentStatus } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { pollLookupWhere } from '../../common/poll-lookup';
+import { toPublicComment } from '../../common/public-comment';
 import {
   BLOCKED_IPS_KEY,
   BLOCKED_USERS_KEY,
@@ -236,6 +239,9 @@ export class ModerationService {
       blockedIps: Number(blockedIps || 0),
       blockedUsers: Number(blockedUsers || 0),
       openAlerts: await this.openAlertsCount(),
+      pendingComments: await this.prisma.comment.count({
+        where: { status: CommentStatus.pending, deletedAt: null },
+      }),
     };
   }
 
@@ -906,5 +912,494 @@ export class ModerationService {
 
   async blockedUsersCount() {
     return Number(await this.redis.client.hlen(BLOCKED_USERS_KEY));
+  }
+
+  private async publishPollCommentEvent(pollId: bigint, payload: Record<string, unknown>) {
+    try {
+      await this.redis.client.publish(`poll:${pollId.toString()}:comment`, JSON.stringify(payload));
+    } catch {
+      // Best-effort realtime publish
+    }
+  }
+
+  async listModerationComments(options?: {
+    status?: string;
+    pollId?: string;
+    pageValue?: string | number;
+    limitValue?: string | number;
+  }) {
+    const rawStatus = String(options?.status || 'pending').trim().toLowerCase();
+    const statusFilter: CommentStatus | null =
+      rawStatus === 'pending'
+        ? CommentStatus.pending
+        : rawStatus === 'approved'
+          ? CommentStatus.approved
+          : rawStatus === 'rejected'
+            ? CommentStatus.rejected
+            : null;
+
+    const limit = this.clampLimit(options?.limitValue, 25, 100);
+    const requestedPage = Math.max(1, Math.floor(Number(options?.pageValue || 1) || 1));
+
+    let resolvedPollId: bigint | null = null;
+    const rawPollId = String(options?.pollId || '').trim();
+    if (rawPollId) {
+      const poll = await this.prisma.poll.findFirst({
+        where: pollLookupWhere(rawPollId),
+        select: { id: true },
+      });
+      if (!poll) {
+        return {
+          items: [],
+          total: 0,
+          page: 1,
+          limit,
+          totalPages: 1,
+          counts: { pending: 0, approved: 0, rejected: 0 },
+        };
+      }
+      resolvedPollId = poll.id;
+    }
+
+    const baseWhere = {
+      deletedAt: null,
+      ...(resolvedPollId ? { pollId: resolvedPollId } : {}),
+    };
+    const where = {
+      ...baseWhere,
+      ...(statusFilter ? { status: statusFilter } : {}),
+    };
+
+    const [total, pendingCount, approvedCount, rejectedCount] = await Promise.all([
+      this.prisma.comment.count({ where }),
+      this.prisma.comment.count({ where: { ...baseWhere, status: CommentStatus.pending } }),
+      this.prisma.comment.count({ where: { ...baseWhere, status: CommentStatus.approved } }),
+      this.prisma.comment.count({ where: { ...baseWhere, status: CommentStatus.rejected } }),
+    ]);
+
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.min(requestedPage, totalPages);
+    const skip = (page - 1) * limit;
+
+    const rows = await this.prisma.comment.findMany({
+      where,
+      take: limit,
+      skip,
+      orderBy: [{ createdAt: 'desc' }],
+      include: {
+        poll: { select: { id: true, title: true, slug: true, config: true } },
+        user: { select: { id: true, displayName: true, username: true, email: true, photoUrl: true } },
+      },
+    });
+
+    const items = rows.map((row) => ({
+      id: row.id.toString(),
+      pollId: row.pollId.toString(),
+      userId: row.userId ? row.userId.toString() : null,
+      displayName: row.displayName,
+      photoUrl: row.photoUrl || row.user?.photoUrl || null,
+      text: row.text,
+      gif: row.gif || null,
+      status: row.status,
+      moderatedAt: row.moderatedAt,
+      moderatedBy: row.moderatedBy,
+      reactionsCount: row.reactionsCount,
+      createdAt: row.createdAt,
+      poll: row.poll
+        ? {
+            id: row.poll.id.toString(),
+            title: row.poll.title,
+            slug: row.poll.slug,
+            commentsMode:
+              row.poll.config && typeof row.poll.config === 'object' && !Array.isArray(row.poll.config)
+                ? String((row.poll.config as Record<string, unknown>).commentsMode || 'open')
+                : 'open',
+          }
+        : null,
+      user: row.user
+        ? {
+            id: row.user.id.toString(),
+            displayName: row.user.displayName,
+            username: row.user.username,
+            email: row.user.email,
+            photoUrl: row.user.photoUrl,
+          }
+        : null,
+    }));
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages,
+      counts: {
+        pending: pendingCount,
+        approved: approvedCount,
+        rejected: rejectedCount,
+      },
+    };
+  }
+
+  async approveComment(commentIdRaw: string, actor?: string | null) {
+    let id: bigint;
+    try {
+      id = BigInt(String(commentIdRaw || '').trim());
+    } catch {
+      throw new BadRequestException('ID de comentario invalido.');
+    }
+
+    const existing = await this.prisma.comment.findFirst({
+      where: { id, deletedAt: null },
+    });
+    if (!existing) {
+      throw new NotFoundException('El comentario no existe.');
+    }
+
+    const updated = await this.prisma.comment.update({
+      where: { id },
+      data: {
+        status: CommentStatus.approved,
+        moderatedAt: new Date(),
+        moderatedBy: actor || null,
+      },
+    });
+
+    if (existing.status !== CommentStatus.approved) {
+      const payload = {
+        ...toPublicComment(updated as unknown as Record<string, unknown>),
+        fanSku: null,
+        reactions: { like: 0, heart: 0, fire: 0, laugh: 0, angry: 0 },
+        myReaction: null,
+      };
+      await this.publishPollCommentEvent(updated.pollId, { action: 'new', comment: payload });
+    }
+
+    return {
+      ok: true,
+      id: updated.id.toString(),
+      status: updated.status,
+      moderatedAt: updated.moderatedAt,
+      moderatedBy: updated.moderatedBy,
+    };
+  }
+
+  async rejectComment(commentIdRaw: string, actor?: string | null) {
+    let id: bigint;
+    try {
+      id = BigInt(String(commentIdRaw || '').trim());
+    } catch {
+      throw new BadRequestException('ID de comentario invalido.');
+    }
+
+    const existing = await this.prisma.comment.findFirst({
+      where: { id, deletedAt: null },
+    });
+    if (!existing) {
+      throw new NotFoundException('El comentario no existe.');
+    }
+
+    const updated = await this.prisma.comment.update({
+      where: { id },
+      data: {
+        status: CommentStatus.rejected,
+        moderatedAt: new Date(),
+        moderatedBy: actor || null,
+      },
+    });
+
+    if (existing.status === CommentStatus.approved) {
+      await this.publishPollCommentEvent(updated.pollId, {
+        action: 'deleted',
+        commentId: updated.id.toString(),
+      });
+    }
+
+    return {
+      ok: true,
+      id: updated.id.toString(),
+      status: updated.status,
+      moderatedAt: updated.moderatedAt,
+      moderatedBy: updated.moderatedBy,
+    };
+  }
+
+  async deleteModeratedComment(commentIdRaw: string) {
+    let id: bigint;
+    try {
+      id = BigInt(String(commentIdRaw || '').trim());
+    } catch {
+      throw new BadRequestException('ID de comentario invalido.');
+    }
+
+    const existing = await this.prisma.comment.findFirst({
+      where: { id, deletedAt: null },
+    });
+    if (!existing) {
+      throw new NotFoundException('El comentario no existe.');
+    }
+
+    await this.prisma.comment.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+
+    if (existing.status === CommentStatus.approved) {
+      await this.publishPollCommentEvent(existing.pollId, {
+        action: 'deleted',
+        commentId: existing.id.toString(),
+      });
+    }
+
+    return { ok: true, id: existing.id.toString() };
+  }
+
+  async pendingCommentsCount() {
+    return this.prisma.comment.count({
+      where: { status: CommentStatus.pending, deletedAt: null },
+    });
+  }
+
+  private normalizeCommentsMode(value: unknown): 'open' | 'moderated' | 'disabled' {
+    const raw = String(value || 'open').trim().toLowerCase();
+    return raw === 'moderated' || raw === 'disabled' ? raw : 'open';
+  }
+
+  /** Totales de comentarios y modo de comentarios por votación (para la sección Comentarios del admin). */
+  async commentsSummary() {
+    const [polls, grouped] = await Promise.all([
+      this.prisma.poll.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 300,
+        select: { id: true, title: true, slug: true, status: true, config: true },
+      }),
+      this.prisma.comment.groupBy({
+        by: ['pollId', 'status'],
+        where: { deletedAt: null },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const countsByPoll = new Map<string, { pending: number; approved: number; rejected: number }>();
+    for (const row of grouped) {
+      const key = row.pollId.toString();
+      const bucket = countsByPoll.get(key) || { pending: 0, approved: 0, rejected: 0 };
+      bucket[row.status] = Number(row._count._all || 0);
+      countsByPoll.set(key, bucket);
+    }
+
+    const totals = { pending: 0, approved: 0, rejected: 0, total: 0 };
+    const items = polls.map((poll) => {
+      const counts = countsByPoll.get(poll.id.toString()) || { pending: 0, approved: 0, rejected: 0 };
+      const total = counts.pending + counts.approved + counts.rejected;
+      totals.pending += counts.pending;
+      totals.approved += counts.approved;
+      totals.rejected += counts.rejected;
+      totals.total += total;
+      const config =
+        poll.config && typeof poll.config === 'object' && !Array.isArray(poll.config)
+          ? (poll.config as Record<string, unknown>)
+          : {};
+      return {
+        id: poll.id.toString(),
+        title: poll.title,
+        slug: poll.slug,
+        status: poll.status,
+        commentsMode: this.normalizeCommentsMode(config.commentsMode),
+        counts: { ...counts, total },
+      };
+    });
+
+    items.sort(
+      (a, b) =>
+        b.counts.pending - a.counts.pending ||
+        b.counts.total - a.counts.total ||
+        Number(b.id) - Number(a.id),
+    );
+
+    return { items, totals };
+  }
+
+  async setPollCommentsMode(pollIdRaw: string, modeRaw: unknown) {
+    const mode = this.normalizeCommentsMode(modeRaw);
+    let id: bigint;
+    try {
+      id = BigInt(String(pollIdRaw || '').trim());
+    } catch {
+      throw new BadRequestException('ID de votacion invalido.');
+    }
+
+    const poll = await this.prisma.poll.findUnique({ where: { id }, select: { id: true, config: true } });
+    if (!poll) throw new NotFoundException('La votacion no existe.');
+
+    const config =
+      poll.config && typeof poll.config === 'object' && !Array.isArray(poll.config)
+        ? (poll.config as Record<string, unknown>)
+        : {};
+
+    await this.prisma.poll.update({
+      where: { id },
+      data: { config: { ...config, commentsMode: mode } as any },
+    });
+
+    return { ok: true, id: id.toString(), commentsMode: mode };
+  }
+
+  /** Aprobar / ocultar / eliminar varios comentarios a la vez. */
+  async bulkModerateComments(idsRaw: unknown, actionRaw: unknown, actor?: string | null) {
+    const action = String(actionRaw || '').trim().toLowerCase();
+    if (action !== 'approve' && action !== 'reject' && action !== 'delete') {
+      throw new BadRequestException('Accion invalida.');
+    }
+
+    const rawIds = Array.isArray(idsRaw) ? idsRaw : [];
+    const ids: bigint[] = [];
+    for (const value of rawIds.slice(0, 200)) {
+      try {
+        ids.push(BigInt(String(value || '').trim()));
+      } catch {
+        // skip invalid ids
+      }
+    }
+    if (!ids.length) throw new BadRequestException('Selecciona al menos un comentario.');
+
+    const existing = await this.prisma.comment.findMany({
+      where: { id: { in: ids }, deletedAt: null },
+    });
+    if (!existing.length) return { ok: true, processed: 0 };
+
+    const now = new Date();
+    const targetIds = existing.map((row) => row.id);
+
+    if (action === 'delete') {
+      await this.prisma.comment.updateMany({
+        where: { id: { in: targetIds } },
+        data: { deletedAt: now },
+      });
+    } else {
+      await this.prisma.comment.updateMany({
+        where: { id: { in: targetIds } },
+        data: {
+          status: action === 'approve' ? CommentStatus.approved : CommentStatus.rejected,
+          moderatedAt: now,
+          moderatedBy: actor || null,
+        },
+      });
+    }
+
+    for (const row of existing) {
+      if (action === 'approve' && row.status !== CommentStatus.approved) {
+        const payload = {
+          ...toPublicComment({ ...row, status: CommentStatus.approved } as unknown as Record<string, unknown>),
+          fanSku: null,
+          reactions: { like: 0, heart: 0, fire: 0, laugh: 0, angry: 0 },
+          myReaction: null,
+        };
+        await this.publishPollCommentEvent(row.pollId, { action: 'new', comment: payload });
+      } else if (action !== 'approve' && row.status === CommentStatus.approved) {
+        await this.publishPollCommentEvent(row.pollId, {
+          action: 'deleted',
+          commentId: row.id.toString(),
+        });
+      }
+    }
+
+    return { ok: true, processed: existing.length };
+  }
+
+  /** Cambia el modo de comentarios (libre / con aprobación / desactivado) en TODAS las votaciones. */
+  async setAllPollsCommentsMode(modeRaw: unknown) {
+    const mode = this.normalizeCommentsMode(modeRaw);
+    const polls = await this.prisma.poll.findMany({ select: { id: true, config: true } });
+
+    let updated = 0;
+    for (const poll of polls) {
+      const config =
+        poll.config && typeof poll.config === 'object' && !Array.isArray(poll.config)
+          ? (poll.config as Record<string, unknown>)
+          : {};
+      if (config.commentsMode === mode) continue;
+      await this.prisma.poll.update({
+        where: { id: poll.id },
+        data: { config: { ...config, commentsMode: mode } as any },
+      });
+      updated += 1;
+    }
+
+    return { ok: true, commentsMode: mode, total: polls.length, updated };
+  }
+
+  /** Oculta todos los comentarios visibles/pendientes de TODAS las votaciones. */
+  async hideAllComments(actor?: string | null) {
+    const rows = await this.prisma.comment.findMany({
+      where: {
+        deletedAt: null,
+        status: { in: [CommentStatus.approved, CommentStatus.pending] },
+      },
+      select: { id: true, pollId: true, status: true },
+      take: 20000,
+    });
+    if (!rows.length) return { ok: true, hidden: 0 };
+
+    await this.prisma.comment.updateMany({
+      where: { id: { in: rows.map((row) => row.id) } },
+      data: {
+        status: CommentStatus.rejected,
+        moderatedAt: new Date(),
+        moderatedBy: actor || null,
+      },
+    });
+
+    for (const row of rows) {
+      if (row.status === CommentStatus.approved) {
+        await this.publishPollCommentEvent(row.pollId, {
+          action: 'deleted',
+          commentId: row.id.toString(),
+        });
+      }
+    }
+
+    return { ok: true, hidden: rows.length };
+  }
+
+  /** Oculta todos los comentarios visibles/pendientes de una votación. */
+  async hideAllPollComments(pollIdRaw: string, actor?: string | null) {
+    let pollId: bigint;
+    try {
+      pollId = BigInt(String(pollIdRaw || '').trim());
+    } catch {
+      throw new BadRequestException('ID de votacion invalido.');
+    }
+
+    const rows = await this.prisma.comment.findMany({
+      where: {
+        pollId,
+        deletedAt: null,
+        status: { in: [CommentStatus.approved, CommentStatus.pending] },
+      },
+      select: { id: true, status: true },
+      take: 5000,
+    });
+    if (!rows.length) return { ok: true, hidden: 0 };
+
+    await this.prisma.comment.updateMany({
+      where: { id: { in: rows.map((row) => row.id) } },
+      data: {
+        status: CommentStatus.rejected,
+        moderatedAt: new Date(),
+        moderatedBy: actor || null,
+      },
+    });
+
+    for (const row of rows) {
+      if (row.status === CommentStatus.approved) {
+        await this.publishPollCommentEvent(pollId, {
+          action: 'deleted',
+          commentId: row.id.toString(),
+        });
+      }
+    }
+
+    return { ok: true, hidden: rows.length };
   }
 }

@@ -259,7 +259,7 @@ export class AdminController {
           callback(null, `${base}-${Date.now()}-${randomUUID().slice(0, 8)}${extension}`);
         },
       }),
-      limits: { fileSize: 40 * 1024 * 1024 },
+      limits: { fileSize: 80 * 1024 * 1024 },
       fileFilter: (request, file, callback) => {
         const type = String(request.params?.type || '');
         const allowed = type === 'news-file' ? allowedNewsFileTypes : allowedImageTypes;
@@ -328,11 +328,12 @@ export class AdminController {
 
   @Get('nav-counts')
   async navCounts() {
-    const [openAlerts, pendingDenuncias] = await Promise.all([
+    const [openAlerts, pendingDenuncias, pendingComments] = await Promise.all([
       this.moderation.openAlertsCount(),
       this.prisma.contentReport.count({ where: { status: 'pending' } }),
+      this.moderation.pendingCommentsCount(),
     ]);
-    return serialize({ openAlerts, pendingDenuncias });
+    return serialize({ openAlerts, pendingDenuncias, pendingComments });
   }
 
   @Get('users')
@@ -701,12 +702,19 @@ export class AdminController {
 
       await this.assertSlugAvailable(slug || '', slugEn || '');
 
+      const rawCommentsMode = String(body?.commentsMode || 'open').trim().toLowerCase();
+      const commentsMode =
+        rawCommentsMode === 'moderated' || rawCommentsMode === 'disabled'
+          ? rawCommentsMode
+          : 'open';
+
       const config = {
         ...(body && typeof body === 'object' ? body : {}),
         titleEn: String(body?.titleEn || '').trim(),
         descriptionEn: String(body?.descriptionEn || '').trim(),
         bodyEn: String(body?.bodyEn || '').trim(),
         slugEn: slugEn || '',
+        commentsMode,
       };
       return serialize(await this.prisma.poll.create({
         data: {
@@ -756,6 +764,16 @@ export class AdminController {
       await this.assertSlugAvailable(nextSlug || '', nextSlugEn || '', current.id);
     }
 
+    const rawCommentsMode = String(
+      body?.commentsMode ?? currentConfig.commentsMode ?? 'open',
+    )
+      .trim()
+      .toLowerCase();
+    const commentsMode =
+      rawCommentsMode === 'moderated' || rawCommentsMode === 'disabled'
+        ? rawCommentsMode
+        : 'open';
+
     const nextConfig = {
       ...currentConfig,
       ...(body && typeof body === 'object' ? body : {}),
@@ -763,6 +781,7 @@ export class AdminController {
       descriptionEn: String(body?.descriptionEn ?? currentConfig.descriptionEn ?? '').trim(),
       bodyEn: String(body?.bodyEn ?? currentConfig.bodyEn ?? '').trim(),
       slugEn: nextSlugEn || '',
+      commentsMode,
     };
 
     const poll = await this.prisma.poll.update({

@@ -102,4 +102,69 @@ export class ModerationController {
   testDictionary(@Body() body: TestModerationDictionaryDto) {
     return this.dictionary.testPhrase(body?.text);
   }
+
+  @Get('comments')
+  async comments(
+    @Query('status') status?: string,
+    @Query('pollId') pollId?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return serialize(
+      await this.moderation.listModerationComments({
+        status,
+        pollId,
+        pageValue: page,
+        limitValue: limit,
+      }),
+    );
+  }
+
+  @Get('comments-summary')
+  async commentsSummary() {
+    return serialize(await this.moderation.commentsSummary());
+  }
+
+  @Put('comments-mode-all')
+  setAllPollsCommentsMode(@Body() body: { mode?: string }) {
+    return this.moderation.setAllPollsCommentsMode(body?.mode);
+  }
+
+  @Post('comments/hide-all')
+  hideAllComments(@Req() request: Request) {
+    return this.moderation.hideAllComments(this.actorFrom(request));
+  }
+
+  @Put('polls/:id/comments-mode')
+  setPollCommentsMode(@Param('id') id: string, @Body() body: { mode?: string }) {
+    return this.moderation.setPollCommentsMode(id, body?.mode);
+  }
+
+  @Post('polls/:id/comments/hide-all')
+  hideAllPollComments(@Param('id') id: string, @Req() request: Request) {
+    return this.moderation.hideAllPollComments(id, this.actorFrom(request));
+  }
+
+  @Post('comments/bulk')
+  bulkModerateComments(
+    @Body() body: { ids?: string[]; action?: string },
+    @Req() request: Request,
+  ) {
+    return this.moderation.bulkModerateComments(body?.ids, body?.action, this.actorFrom(request));
+  }
+
+  @Post('comments/:id/approve')
+  approveComment(@Param('id') id: string, @Req() request: Request) {
+    return this.moderation.approveComment(id, this.actorFrom(request));
+  }
+
+  @Post('comments/:id/reject')
+  rejectComment(@Param('id') id: string, @Req() request: Request) {
+    return this.moderation.rejectComment(id, this.actorFrom(request));
+  }
+
+  @Delete('comments/:id')
+  deleteComment(@Param('id') id: string) {
+    return this.moderation.deleteModeratedComment(id);
+  }
 }

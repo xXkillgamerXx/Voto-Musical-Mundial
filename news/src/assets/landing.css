@@ -5706,6 +5706,35 @@ html[data-theme="dark"] .article-mid-read-tags a {
   margin: 1.4em 0;
 }
 
+.article-body .tt-embed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6em;
+  margin: 1.4em 0;
+}
+
+.article-body .tt-frame {
+  display: block;
+  width: 325px;
+  max-width: 100%;
+  height: 578px;
+  border: 0;
+  border-radius: 12px;
+  background: #000;
+}
+
+.article-body .tt-link {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.article-body .tt-link a {
+  color: inherit;
+  opacity: 0.8;
+  text-decoration: underline;
+}
+
 .article-body .yt-embed {
   width: min(100%, 720px);
   margin: 1.4em auto;

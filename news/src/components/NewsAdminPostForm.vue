@@ -14,6 +14,7 @@ import {
 } from '../../../src/services/api/adminApi'
 import { getMe } from '../../../src/services/api/authApi'
 import { compressImageFile, slugifyImageBase } from '../lib/compressImage'
+import { compressVideoFile, NEWS_VIDEO_MAX_BYTES, NEWS_VIDEO_SOFT_BYTES } from '../lib/compressVideo'
 import { articleHref } from '../lib/locale'
 import NewsRichEditor from './NewsRichEditor.vue'
 
@@ -46,11 +47,14 @@ type CommentItem = {
 const props = defineProps<{ postId?: string; newsLocale?: 'es' | 'en' }>()
 const isEditing = computed(() => Boolean(props.postId))
 
-const nowLocalInput = () => {
-  const d = new Date()
+const toLocalInput = (value?: string | Date | null) => {
+  const d = value ? new Date(value) : new Date()
+  if (Number.isNaN(d.getTime())) return nowLocalInput()
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
+
+const nowLocalInput = () => toLocalInput(new Date())
 
 const slugify = (value: string) =>
   String(value || '')
@@ -345,7 +349,7 @@ const load = async () => {
         coverAlt: post.coverAlt || '',
         status: post.status === 'scheduled' ? 'scheduled' : post.status === 'publish' ? 'publish' : 'draft',
         featured: Boolean(post.featured),
-        publishedAt: post.publishedAt ? String(post.publishedAt).slice(0, 16) : nowLocalInput(),
+        publishedAt: post.publishedAt ? toLocalInput(post.publishedAt) : nowLocalInput(),
         categoryIds: (post.categoryIds || []).map((id: string | number) => String(id)),
         wpAuthorId: post.wpAuthorId ? String(post.wpAuthorId) : '',
         tags: Array.isArray(post.tags) ? post.tags.map((item: string) => String(item)) : [],
@@ -549,19 +553,29 @@ const uploadAttachment = async (event: Event) => {
   const bodyBefore = form.value.content
   try {
     for (const file of files) {
-      const prepared =
-        file.type.startsWith('image/') && !file.type.includes('gif')
-          ? await compressImageFile(file, {
-              maxEdge: 1600,
-              targetBytes: 220_000,
-              fileNameBase: `${coverNameFromTitle()}-${form.value.attachments.length + 1}`,
-            })
-          : file
+      if (file.type.startsWith('video/') && file.size > NEWS_VIDEO_MAX_BYTES) {
+        throw new Error(
+          `El video pesa ${(file.size / (1024 * 1024)).toFixed(1)} MB. El máximo es ${Math.round(NEWS_VIDEO_MAX_BYTES / (1024 * 1024))} MB.`,
+        )
+      }
+      let prepared = file
+      if (file.type.startsWith('image/') && !file.type.includes('gif')) {
+        prepared = await compressImageFile(file, {
+          maxEdge: 1600,
+          targetBytes: 220_000,
+          fileNameBase: `${coverNameFromTitle()}-${form.value.attachments.length + 1}`,
+        })
+      } else if (file.type.startsWith('video/') && file.size > NEWS_VIDEO_SOFT_BYTES) {
+        prepared = await compressVideoFile(file, {
+          targetBytes: NEWS_VIDEO_SOFT_BYTES,
+          maxWidth: 1280,
+        })
+      }
       let uploaded: { path?: string; url?: string } | null = null
       let lastError: unknown
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
-          uploaded = await withTimeout(uploadAdminImage('news-file', prepared), 45000)
+          uploaded = await withTimeout(uploadAdminImage('news-file', prepared), 120000)
           break
         } catch (error) {
           lastError = error
@@ -580,8 +594,8 @@ const uploadAttachment = async (event: Event) => {
         },
       ]
     }
-  } catch {
-    errorMessage.value = 'No se pudo subir el adjunto.'
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'No se pudo subir el adjunto.'
   } finally {
     if (!form.value.content?.trim() && bodyBefore?.trim()) {
       form.value.content = bodyBefore

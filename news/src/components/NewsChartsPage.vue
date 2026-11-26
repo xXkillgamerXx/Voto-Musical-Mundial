@@ -815,14 +815,22 @@ onMounted(async () => {
     await loadCountry(countryCode.value)
     syncUrl('replace')
     void enrichMissingCovers()
+    const board = boards.value.find((item) => item.id === activeBoard.value) || boards.value[0]
+    const radioShare = t(loc.value, 'chartsRadioShareTitle')
     applyNewsSeo({
       type: 'website',
       locale: loc.value,
-      title: `${t(loc.value, 'navCharts')} — Music Mundial`,
-      description: t(loc.value, 'chartsBlurb'),
+      title:
+        activeBoard.value === 'radio'
+          ? radioShare
+          : board
+            ? `${board.title} — Music Mundial`
+            : `${t(loc.value, 'navCharts')} — Music Mundial`,
+      shareTitle: activeBoard.value === 'radio' ? radioShare : undefined,
+      description: board?.description || t(loc.value, 'chartsBlurb'),
       path: chartsPath(activeBoard.value),
       image: coverOf(data.value?.daily?.tracks?.[0]) || '/images/portada-1600x900.jpg',
-      imageAlt: 'Music Mundial Charts',
+      imageAlt: activeBoard.value === 'radio' ? radioShare : 'Music Mundial Charts',
       hreflangEn: `/charts/${chartBoardSlug(activeBoard.value)}/`,
       hreflangEs: `/es/charts/${chartBoardSlug(activeBoard.value)}/`,
     })

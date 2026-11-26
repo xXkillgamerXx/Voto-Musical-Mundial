@@ -17,11 +17,17 @@ const normalizeCommentsPayload = (payload, fallbackLimit = 20) => {
     : Array.isArray(payload?.comments)
       ? payload.comments
       : []
+  const myPending = Array.isArray(payload?.myPending) ? payload.myPending : []
   const total = Number(payload?.total)
+  const rawMode = String(payload?.commentsMode || 'open').trim().toLowerCase()
+  const commentsMode =
+    rawMode === 'moderated' || rawMode === 'disabled' ? rawMode : 'open'
   return {
     items,
+    myPending,
     total: Number.isFinite(total) ? total : items.length,
     sort: String(payload?.sort || 'latest'),
+    commentsMode,
     hasMore: Boolean(
       payload?.hasMore
       ?? (Number.isFinite(total) ? items.length + Number(payload?.offset || 0) < total : false),

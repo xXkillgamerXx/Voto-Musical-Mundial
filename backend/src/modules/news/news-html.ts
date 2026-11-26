@@ -2,6 +2,7 @@ const EMBED_RE = /\[embed(?:\s+[^\]]*)?\]\s*(https?:\/\/[^[\s<]+?)\s*\[\/embed\]
 const TWEET_RE = /(?:twitter|x)\.com\/(?:[^/\s]+\/status|i\/web\/status)\/(\d+)/i
 const YOUTUBE_RE =
   /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([\w-]{11})/i
+const TIKTOK_VIDEO_RE = /tiktok\.com\/@([\w.-]+)\/video\/(\d+)/i
 
 const escapeAttr = (value: string) =>
   String(value || '')
@@ -24,6 +25,11 @@ const embedHtmlForUrl = (raw: string) => {
   const video = url.match(YOUTUBE_RE)?.[1]
   if (video) {
     return `<div class="yt-embed" data-youtube-id="${escapeAttr(video)}"><div class="yt-stage"><a class="yt-facade" href="https://www.youtube.com/watch?v=${escapeAttr(video)}" target="_blank" rel="noopener noreferrer"><img src="https://i.ytimg.com/vi/${escapeAttr(video)}/hqdefault.jpg" alt="YouTube" loading="lazy" decoding="async" /><span class="yt-play" aria-hidden="true"></span><span class="yt-facade-label">Ver en YouTube</span></a></div></div>`
+  }
+  const tiktok = url.match(TIKTOK_VIDEO_RE)
+  if (tiktok) {
+    const href = `https://www.tiktok.com/@${tiktok[1]}/video/${tiktok[2]}`
+    return `<div class="tt-embed"><iframe class="tt-frame" src="https://www.tiktok.com/player/v1/${escapeAttr(tiktok[2])}?embed_from=oembed&amp;music_info=1&amp;description=1" title="TikTok de @${escapeAttr(tiktok[1])}" width="325" height="578" loading="lazy" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe><p class="tt-link"><a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer">Ver en TikTok · @${escapeAttr(tiktok[1])}</a></p></div>`
   }
   return `<p class="embed-link"><a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeAttr(url)}</a></p>`
 }
@@ -104,8 +110,12 @@ export const rssBodyHtml = (html: string) => {
   return ensureImageLayout(out.trim())
 }
 
+/** Editor-only toolbars (drag ⠿, label, ↑ ↓ ×) must never reach public readers. */
+export const stripEditorChrome = (html: string) =>
+  String(html || '').replace(/<div\b[^>]*\bna-media-toolbar\b[^>]*>[\s\S]*?<\/div>/gi, '');
+
 export const sanitizeNewsHtml = (html: string) =>
-  String(html || '')
+  stripEditorChrome(String(html || ''))
     .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
     .replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, '')
     .replace(/\son\w+\s*=\s*(['"]).*?\1/gi, '')

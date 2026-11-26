@@ -13,6 +13,7 @@ import {
   unblockModerationUser,
 } from '../../services/api/adminApi'
 import AdminBlockUserModal from './AdminBlockUserModal.vue'
+import AdminPollCommentsModerationPanel from './AdminPollCommentsModerationPanel.vue'
 
 const windowOptions = [
   { value: 1, label: 'Ultima hora' },
@@ -81,6 +82,7 @@ const overviewCards = computed(() => {
     { label: 'IPs bloqueadas', value: formatNumber(data.blockedIps), icon: 'fa-solid fa-ban', tone: 'text-red-200' },
     { label: 'Usuarios bloqueados', value: formatNumber(data.blockedUsers), icon: 'fa-solid fa-user-slash', tone: 'text-red-200' },
     { label: 'Alertas abiertas', value: formatNumber(data.openAlerts), icon: 'fa-solid fa-triangle-exclamation', tone: 'text-amber-200' },
+    { label: 'Comentarios pendientes', value: formatNumber(data.pendingComments), icon: 'fa-solid fa-comment-dots', tone: 'text-cyan-200' },
   ]
 })
 
@@ -405,6 +407,20 @@ onMounted(loadAll)
         </button>
         <button
           type="button"
+          class="inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-black transition"
+          :class="mainTab === 'comments' ? 'bg-cyan-500 text-slate-950' : 'border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'"
+          @click="mainTab = 'comments'"
+        >
+          <span>Moderar comentarios</span>
+          <span
+            v-if="Number(overview?.pendingComments || 0) > 0"
+            class="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-slate-950"
+          >
+            {{ overview.pendingComments }}
+          </span>
+        </button>
+        <button
+          type="button"
           class="rounded-full px-4 py-2 text-xs font-black transition"
           :class="mainTab === 'ips' ? 'bg-amber-500 text-white' : 'border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'"
           @click="mainTab = 'ips'"
@@ -413,7 +429,12 @@ onMounted(loadAll)
         </button>
       </div>
 
-      <article v-if="mainTab === 'alerts'" class="rounded-3xl border border-amber-300/20 bg-amber-500/5 p-5 sm:p-6">
+      <AdminPollCommentsModerationPanel
+        v-if="mainTab === 'comments'"
+        @updated="({ counts }) => { if (overview) overview.pendingComments = counts.pending }"
+      />
+
+      <article v-else-if="mainTab === 'alerts'" class="rounded-3xl border border-amber-300/20 bg-amber-500/5 p-5 sm:p-6">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 class="text-lg font-black text-white">Alertas automáticas</h3>

@@ -352,6 +352,25 @@ const normalizeApiPoll = (apiPoll) => {
   return applyPollLocale(base, i18n.global.locale.value);
 };
 
+const syncPollUrlWithLocale = () => {
+  if (!poll.value || isEmbeddedPage.value) {
+    return;
+  }
+  try {
+    const nextPath = buildPollUrl(poll.value, i18n.global.locale.value);
+    const url = new URL(window.location.href);
+    if (url.pathname !== nextPath) {
+      window.history.replaceState(
+        {},
+        "",
+        `${nextPath}${url.search}${url.hash}`,
+      );
+    }
+  } catch {
+    // ignore URL sync errors
+  }
+};
+
 watch(
   () => i18n.global.locale.value,
   () => {
@@ -361,22 +380,8 @@ watch(
 
     poll.value = applyPollLocale(poll.value, i18n.global.locale.value);
     rounds.value = (poll.value?.rounds || []).map(normalizeApiRound);
-
-    // Actualiza el slug de la URL al idioma actual para que al compartir
-    // el enlace salga en ES o EN según corresponda.
-    try {
-      const nextPath = buildPollUrl(poll.value, i18n.global.locale.value);
-      const url = new URL(window.location.href);
-      if (url.pathname !== nextPath) {
-        window.history.replaceState(
-          {},
-          "",
-          `${nextPath}${url.search}${url.hash}`,
-        );
-      }
-    } catch {
-      // ignore URL sync errors
-    }
+    syncPollUrlWithLocale();
+    syncPollShareMeta();
   },
 );
 
@@ -3062,6 +3067,7 @@ const loadPoll = async ({ silent = false } = {}) => {
     const pollDetail = apiPoll.rounds ? apiPoll : await getPoll(apiPoll.slug || apiPoll.id);
     poll.value = normalizeApiPoll(pollDetail);
     currentPollId.value = poll.value.id;
+    syncPollUrlWithLocale();
     syncPollShareMeta();
     if (currentUser.value && !currentUser.value.isAnonymous) {
       reportMissionPollView().catch(() => {});

@@ -41,6 +41,9 @@ const emptyReactions = () => ({ like: 0, heart: 0, fire: 0, laugh: 0, angry: 0 }
 
 const commentText = ref("");
 const comments = ref([]);
+const myPendingComments = ref([]);
+const commentsMode = ref("open");
+const pendingNotice = ref("");
 const commentsTotal = ref(0);
 const commentsSort = ref("latest");
 const currentUser = ref(null);
@@ -95,6 +98,7 @@ const currentUserRole = computed(() =>
 const isAdminUser = computed(() => ADMIN_ROLES.has(currentUserRole.value));
 const canPublish = computed(
   () =>
+    commentsMode.value !== "disabled" &&
     isSignedInUser.value &&
     hasEnoughCommentText.value &&
     !isPublishing.value &&
@@ -396,6 +400,9 @@ const subscribeCommentsRealtime = (pollId) => {
 
       if (event.action === "new" && event.comment) {
         const incoming = normalizeComment(event.comment);
+        myPendingComments.value = myPendingComments.value.filter(
+          (item) => item.id !== incoming.id,
+        );
         if (comments.value.some((item) => item.id === incoming.id)) {
           return;
         }
@@ -454,6 +461,8 @@ const loadComments = async () => {
       sort: commentsSort.value,
     });
     comments.value = (payload.items || []).map(normalizeComment);
+    myPendingComments.value = (payload.myPending || []).map(normalizeComment);
+    commentsMode.value = payload.commentsMode || "open";
     commentsTotal.value = Math.max(Number(payload.total) || 0, comments.value.length);
     commentsHasMore.value = Boolean(payload.hasMore) && comments.value.length < commentsTotal.value;
     subscribeCommentsRealtime(props.pollId);
@@ -474,6 +483,9 @@ const refreshComments = async () => {
 
 const resetAndLoadComments = () => {
   comments.value = [];
+  myPendingComments.value = [];
+  commentsMode.value = "open";
+  pendingNotice.value = "";
   commentsTotal.value = 0;
   commentsHasMore.value = false;
   commentsSort.value = "latest";
@@ -507,6 +519,7 @@ const publishComment = async () => {
 
   isPublishing.value = true;
   errorMessage.value = "";
+  pendingNotice.value = "";
 
   try {
     const created = await createPollComment(props.pollId, {
@@ -516,8 +529,14 @@ const publishComment = async () => {
         : null,
     });
 
-    comments.value = [normalizeComment(created), ...comments.value];
-    commentsTotal.value = Math.max(commentsTotal.value + 1, comments.value.length);
+    const normalized = normalizeComment(created);
+    if (String(created?.status || "").toLowerCase() === "pending") {
+      myPendingComments.value = [normalized, ...myPendingComments.value];
+      pendingNotice.value = "pending";
+    } else {
+      comments.value = [normalized, ...comments.value];
+      commentsTotal.value = Math.max(commentsTotal.value + 1, comments.value.length);
+    }
     commentText.value = "";
     selectedGif.value = null;
 
@@ -559,8 +578,12 @@ const removeComment = async (comment) => {
 
   try {
     await deletePollComment(props.pollId, comment.id);
+    const wasPublic = comments.value.some((item) => item.id === comment.id);
     comments.value = comments.value.filter((item) => item.id !== comment.id);
-    commentsTotal.value = Math.max(0, commentsTotal.value - 1);
+    myPendingComments.value = myPendingComments.value.filter((item) => item.id !== comment.id);
+    if (wasPublic) {
+      commentsTotal.value = Math.max(0, commentsTotal.value - 1);
+    }
   } catch {
     errorMessage.value = "No se pudo eliminar el comentario.";
   }
@@ -678,9 +701,27 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div class="relative overflow-hidden rounded-3xl border border-violet-300/15 bg-[#090b19]/90 p-4 shadow-xl shadow-fuchsia-950/20">
+    <div
+      v-if="commentsMode === 'disabled'"
+      class="rounded-3xl border border-white/10 bg-[#090b19]/90 p-5 text-center text-sm font-bold text-slate-300 shadow-xl shadow-fuchsia-950/20"
+    >
+      <i class="fa-solid fa-comment-slash mr-2 text-slate-400" aria-hidden="true"></i>
+      {{ $t('widgets.comments.disabledNotice') }}
+    </div>
+
+    <div
+      v-else
+      class="relative overflow-hidden rounded-3xl border border-violet-300/15 bg-[#090b19]/90 p-4 shadow-xl shadow-fuchsia-950/20"
+    >
       <div class="absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent via-fuchsia-300/60 to-transparent"></div>
       <div class="pointer-events-none absolute -right-20 -top-20 size-44 rounded-full bg-fuchsia-500/10 blur-3xl"></div>
+      <p
+        v-if="commentsMode === 'moderated'"
+        class="mb-3 flex items-center gap-2 rounded-2xl border border-amber-300/25 bg-amber-500/10 px-4 py-2.5 text-xs font-bold text-amber-100"
+      >
+        <i class="fa-solid fa-shield-halved text-amber-300" aria-hidden="true"></i>
+        <span>{{ $t('widgets.comments.moderatedNotice') }}</span>
+      </p>
       <div class="flex gap-3">
         <div class="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full bg-linear-to-br from-fuchsia-500 to-violet-500 text-sm font-black shadow-lg shadow-fuchsia-500/25">
           <img
@@ -771,11 +812,60 @@ onUnmounted(() => {
         </div>
       </div>
       <p
+        v-if="pendingNotice"
+        class="mt-3 rounded-2xl border border-emerald-300/25 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-100"
+      >
+        <i class="fa-solid fa-hourglass-half mr-1.5 text-emerald-300" aria-hidden="true"></i>
+        {{ $t('widgets.comments.submittedForApproval') }}
+      </p>
+      <p
         v-if="errorMessage"
         class="mt-3 rounded-2xl border border-red-300/20 bg-red-500/10 px-4 py-3 text-xs font-bold text-red-200"
       >
         {{ errorMessage }}
       </p>
+    </div>
+
+    <div v-if="myPendingComments.length" class="mt-4 space-y-2">
+      <article
+        v-for="comment in myPendingComments"
+        :key="`pending-${comment.id}`"
+        class="grid grid-cols-[2.75rem_1fr] gap-3 opacity-90"
+      >
+        <div class="grid size-10 place-items-center overflow-hidden rounded-full border border-amber-300/25 bg-linear-to-br from-slate-700 to-slate-900 text-sm font-black text-white">
+          <img
+            v-if="comment.photoURL"
+            :src="comment.photoURL"
+            :alt="comment.displayName"
+            class="size-full object-cover"
+            referrerpolicy="no-referrer"
+          />
+          <span v-else>{{ getInitial(comment.displayName) }}</span>
+        </div>
+        <div class="rounded-2xl border border-amber-300/25 bg-amber-500/10 p-3.5 sm:p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="flex flex-wrap items-center gap-2 text-sm font-black text-white">
+              <span>{{ comment.displayName || 'Fan' }}</span>
+              <span class="rounded-full border border-amber-300/40 bg-amber-400/20 px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-amber-100">
+                {{ $t('widgets.comments.pendingApprovalBadge') }}
+              </span>
+            </p>
+            <button
+              type="button"
+              class="text-xs font-bold text-slate-300 underline hover:text-white"
+              @click="removeComment(comment)"
+            >
+              {{ $t('common.actions.delete') }}
+            </button>
+          </div>
+          <p v-if="comment.text" class="mt-2 whitespace-pre-wrap break-words text-sm font-semibold text-slate-100">
+            {{ comment.text }}
+          </p>
+          <div v-if="comment.gif?.url" class="mt-2 max-w-[220px] overflow-hidden rounded-xl border border-white/10">
+            <img :src="comment.gif.url" :alt="comment.gif.title || 'GIF'" class="max-h-40 w-full object-cover" />
+          </div>
+        </div>
+      </article>
     </div>
 
     <div class="mt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">

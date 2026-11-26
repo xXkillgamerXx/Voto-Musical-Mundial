@@ -6,7 +6,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { CommentStatus, UserRole } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import {
@@ -35,6 +35,17 @@ const ALLOWED_REACTIONS = new Set(['like', 'heart', 'fire', 'laugh', 'angry']);
 const EMPTY_REACTIONS = () => ({ like: 0, heart: 0, fire: 0, laugh: 0, angry: 0 });
 
 export type CommentSort = 'latest' | 'popular' | 'oldest';
+export type PollCommentsMode = 'open' | 'moderated' | 'disabled';
+
+export const resolveCommentsMode = (config: unknown): PollCommentsMode => {
+  if (config && typeof config === 'object' && !Array.isArray(config)) {
+    const raw = String((config as Record<string, unknown>).commentsMode || '')
+      .trim()
+      .toLowerCase();
+    if (raw === 'moderated' || raw === 'disabled') return raw;
+  }
+  return 'open';
+};
 
 @Injectable()
 export class CommentsService {
@@ -58,7 +69,7 @@ export class CommentsService {
   private async resolvePoll(pollId: string) {
     const poll = await this.prisma.poll.findFirst({
       where: pollLookupWhere(pollId),
-      select: { id: true },
+      select: { id: true, config: true },
     });
 
     if (!poll) {
@@ -152,12 +163,13 @@ export class CommentsService {
     viewerUserId?: bigint | null,
   ) {
     const poll = await this.resolvePoll(pollId);
-    const where = { pollId: poll.id, deletedAt: null };
+    const commentsMode = resolveCommentsMode(poll.config);
+    const where = { pollId: poll.id, deletedAt: null, status: CommentStatus.approved };
     const take = Math.min(Math.max(Number(limit) || 20, 1), 50);
     const skip = Math.max(0, Number(offset) || 0);
     const normalizedSort = this.normalizeSort(sort);
 
-    const [total, comments] = await Promise.all([
+    const [total, comments, pendingMine] = await Promise.all([
       this.prisma.comment.count({ where }),
       this.prisma.comment.findMany({
         where,
@@ -165,17 +177,34 @@ export class CommentsService {
         skip,
         orderBy: this.orderByFor(normalizedSort),
       }),
+      viewerUserId && skip === 0
+        ? this.prisma.comment.findMany({
+            where: {
+              pollId: poll.id,
+              userId: viewerUserId,
+              deletedAt: null,
+              status: CommentStatus.pending,
+            },
+            take: 20,
+            orderBy: [{ createdAt: 'desc' }],
+          })
+        : Promise.resolve([]),
     ]);
 
-    const items = await this.enrichComments(comments, viewerUserId);
+    const [items, myPending] = await Promise.all([
+      this.enrichComments(comments, viewerUserId),
+      pendingMine.length ? this.enrichComments(pendingMine, viewerUserId) : Promise.resolve([]),
+    ]);
 
     return serialize({
       items,
+      myPending,
       total,
       limit: take,
       offset: skip,
       sort: normalizedSort,
       hasMore: skip + items.length < total,
+      commentsMode,
     });
   }
 
@@ -183,6 +212,10 @@ export class CommentsService {
     await this.moderation.assertUserNotBlocked(userId, 'comentar');
 
     const poll = await this.resolvePoll(pollId);
+    const commentsMode = resolveCommentsMode(poll.config);
+    if (commentsMode === 'disabled') {
+      throw new ForbiddenException('Los comentarios estan desactivados en esta votacion.');
+    }
     const text = String(body?.text || '').trim();
     const gif =
       body?.gif && body.gif.url
@@ -235,6 +268,8 @@ export class CommentsService {
     }
 
     const displayName = user.displayName || user.username || 'Fan';
+    const initialStatus =
+      commentsMode === 'moderated' && !isAdmin ? CommentStatus.pending : CommentStatus.approved;
     const comment = await this.prisma.comment.create({
       data: {
         pollId: poll.id,
@@ -243,6 +278,7 @@ export class CommentsService {
         photoUrl: user.photoUrl || null,
         text,
         gif: gif as any,
+        status: initialStatus,
       },
     });
 
@@ -260,7 +296,9 @@ export class CommentsService {
       reactions: EMPTY_REACTIONS(),
       myReaction: null,
     };
-    await this.publishComment(poll.id, { action: 'new', comment: payload });
+    if (initialStatus === CommentStatus.approved) {
+      await this.publishComment(poll.id, { action: 'new', comment: payload });
+    }
 
     if (promoScan?.suspicious && !isAdmin) {
       const clientIp = request ? getClientIp(request) : null;
@@ -290,7 +328,7 @@ export class CommentsService {
     const poll = await this.resolvePoll(pollId);
     const id = BigInt(Number(commentId) || 0);
     const comment = await this.prisma.comment.findFirst({
-      where: { id, pollId: poll.id, deletedAt: null },
+      where: { id, pollId: poll.id, deletedAt: null, status: CommentStatus.approved },
       select: { id: true, reactionsCount: true },
     });
 

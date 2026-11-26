@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import RichTextEditor from '../../components/RichTextEditor.vue'
 import AdminPollNotifyPanel from './AdminPollNotifyPanel.vue'
+import AdminPollCommentsModerationPanel from './AdminPollCommentsModerationPanel.vue'
 import {
   createAdminPoll,
   getAdminPollCategories,
@@ -40,6 +41,7 @@ const emptyPoll = {
   hideVoteCounts: false,
   hideCountdown: false,
   closingReminderDays: 1,
+  commentsMode: 'open',
 }
 
 const pollForm = ref({ ...emptyPoll })
@@ -258,6 +260,12 @@ const loadPoll = async () => {
         if (!Number.isFinite(raw)) return 1
         return Math.min(14, Math.max(0, Math.floor(raw)))
       })(),
+      commentsMode: (() => {
+        const raw = String(poll.commentsMode || poll.config?.commentsMode || 'open')
+          .trim()
+          .toLowerCase()
+        return raw === 'moderated' || raw === 'disabled' ? raw : 'open'
+      })(),
     }
   } catch {
     errorMessage.value = translate('admin.pollForm.errors.load')
@@ -311,6 +319,9 @@ const savePoll = async () => {
       14,
       Math.max(0, Math.floor(Number(pollForm.value.closingReminderDays ?? 1))),
     ),
+    commentsMode: ['open', 'moderated', 'disabled'].includes(pollForm.value.commentsMode)
+      ? pollForm.value.commentsMode
+      : 'open',
     isLive: pollForm.value.status === 'live',
     winnersStatus: pollForm.value.status === 'closed' ? 'selected' : 'pending',
   }
@@ -660,6 +671,25 @@ onMounted(async () => {
             </label>
           </div>
 
+          <div class="rounded-3xl border border-emerald-300/20 bg-emerald-400/10 p-4">
+            <label class="block">
+              <span class="text-xs font-bold uppercase tracking-widest text-emerald-200">
+                {{ $t('admin.pollForm.commentsMode') }}
+              </span>
+              <p class="mt-1 text-sm leading-6 text-slate-300">
+                {{ $t('admin.pollForm.commentsModeHelp') }}
+              </p>
+              <select
+                v-model="pollForm.commentsMode"
+                class="mt-3 min-h-12 w-full rounded-2xl border border-white/10 bg-slate-950 px-4 text-sm font-bold text-white outline-none transition focus:border-emerald-300/40"
+              >
+                <option value="open">{{ $t('admin.pollForm.commentsModeOpen') }}</option>
+                <option value="moderated">{{ $t('admin.pollForm.commentsModeModerated') }}</option>
+                <option value="disabled">{{ $t('admin.pollForm.commentsModeDisabled') }}</option>
+              </select>
+            </label>
+          </div>
+
           <div class="rounded-3xl border border-violet-300/20 bg-violet-400/10 p-4">
             <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -770,6 +800,12 @@ onMounted(async () => {
         </div>
       </form>
     </article>
+
+    <AdminPollCommentsModerationPanel
+      v-if="isEditing"
+      :poll-id="pollId"
+      :comments-mode="pollForm.commentsMode"
+    />
 
     <AdminPollNotifyPanel
       v-if="isEditing"

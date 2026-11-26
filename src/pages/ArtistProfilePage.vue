@@ -43,6 +43,22 @@ const isFollowSuccessModalOpen = ref(false);
 const errorMessage = ref("");
 
 const displayArtist = computed(() => applyArtistLocale(artist.value, locale.value));
+
+watch(
+  () => [locale.value, artist.value?.id],
+  () => {
+    if (!artist.value) return;
+    try {
+      const nextPath = buildArtistUrl(artist.value, locale.value);
+      const url = new URL(window.location.href);
+      if (url.pathname !== nextPath) {
+        window.history.replaceState({}, "", `${nextPath}${url.search}${url.hash}`);
+      }
+    } catch {
+      // ignore URL sync errors
+    }
+  },
+);
 let unsubscribeAuth = null;
 
 const getArtistImage = (artistData) =>
