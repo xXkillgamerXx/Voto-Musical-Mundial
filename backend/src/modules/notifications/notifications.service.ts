@@ -1,10 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { serialize } from '../../common/serialize';
+import { MissionProgressService, type MissionAwardResult } from '../missions/mission-progress.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 @Injectable()
 export class NotificationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly missionProgress: MissionProgressService,
+  ) {}
 
   async findForUser(userId: bigint, limit = 30) {
     const notifications = await this.prisma.notification.findMany({
@@ -55,7 +59,24 @@ export class NotificationsService {
       },
     });
 
-    return serialize({ ok: true, id: pushToken.id });
+    let missionUpdates: MissionAwardResult[] = [];
+    try {
+      missionUpdates = await this.missionProgress.trackNotificationsEnabled(userId);
+    } catch {
+      missionUpdates = [];
+    }
+
+    const pointsAwarded = missionUpdates.reduce(
+      (sum, item) => sum + (item.awarded ? Number(item.rewardPoints || 0) : 0),
+      0,
+    );
+
+    return serialize({
+      ok: true,
+      id: pushToken.id,
+      missionUpdates,
+      pointsAwarded,
+    });
   }
 
   async unregisterPushToken(userId: bigint, token: string) {

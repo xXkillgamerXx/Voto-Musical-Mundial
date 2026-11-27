@@ -89,20 +89,10 @@ export class VoteBotCampaignWorker implements OnModuleDestroy {
     const startedAt = new Date(campaign.startedAt).getTime();
     const endsAt = new Date(campaign.endsAt).getTime();
     const durationMs = Math.max(1000, endsAt - startedAt);
+    const totalTicks = Math.max(1, Math.ceil(durationMs / 3000));
+    const basePace = Math.max(1, Math.ceil(total / totalTicks));
 
-    if (remaining <= 0 || now >= endsAt) {
-      if (remaining > 0 && now >= endsAt) {
-        await this.emitVotes(campaign, remaining);
-        await this.prisma.voteBotCampaign.update({
-          where: { id: campaign.id },
-          data: {
-            appliedAmount: total,
-            status: 'done',
-          },
-        });
-        return;
-      }
-
+    if (remaining <= 0) {
       await this.prisma.voteBotCampaign.update({
         where: { id: campaign.id },
         data: {
@@ -113,25 +103,41 @@ export class VoteBotCampaignWorker implements OnModuleDestroy {
       return;
     }
 
+    if (now >= endsAt) {
+      // Never dump a massive backlog in a single tick (e.g. after a restart).
+      const finalChunk = Math.min(remaining, Math.max(1, Math.ceil(basePace * 1.5)));
+      await this.emitVotes(campaign, finalChunk);
+      const nextApplied = applied + finalChunk;
+      await this.prisma.voteBotCampaign.update({
+        where: { id: campaign.id },
+        data: {
+          appliedAmount: Math.min(total, nextApplied),
+          status: nextApplied >= total ? 'done' : 'running',
+        },
+      });
+      return;
+    }
+
     const elapsed = Math.max(0, now - startedAt);
     const progress = Math.min(1, elapsed / durationMs);
-    // Ease-in-out-ish target with slight random jitter so it does not look linear.
-    const curved = progress * progress * (3 - 2 * progress);
-    const jitter = 0.92 + Math.random() * 0.16;
-    const targetApplied = Math.min(
-      total,
-      Math.floor(total * curved * jitter),
-    );
-    let due = Math.max(0, targetApplied - applied);
+    // Blend linear + ease-in-out so pacing stays natural without stalling at edges.
+    const smooth = progress * progress * (3 - 2 * progress);
+    const curved = progress * 0.4 + smooth * 0.6;
+    const targetApplied = Math.min(total, Math.floor(total * curved));
+    let due = targetApplied - applied;
 
-    // Cap burst size per tick so activity looks human.
-    const maxBurst = Math.max(1, Math.min(12, Math.ceil(total / Math.max(20, campaign.durationSeconds / 3))));
-    due = Math.min(due, maxBurst, remaining);
-
-    // Always drip at least 1 vote occasionally when behind schedule.
-    if (due <= 0 && remaining > 0 && Math.random() < 0.35) {
-      due = 1;
+    // Strictly respect the configured duration: never drip votes ahead of schedule.
+    if (due <= 0) {
+      return;
     }
+
+    const ticksLeft = Math.max(1, Math.ceil((endsAt - now) / 3000));
+    const dynamicPace = Math.max(basePace, Math.ceil(remaining / ticksLeft));
+    const maxBurst = Math.max(1, Math.ceil(dynamicPace * 1.6));
+    if (due > 1) {
+      due = Math.max(1, Math.round(due * (0.85 + Math.random() * 0.3)));
+    }
+    due = Math.min(due, maxBurst, remaining);
 
     if (due <= 0) {
       return;

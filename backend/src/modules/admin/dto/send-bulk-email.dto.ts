@@ -30,6 +30,20 @@ export class SendBulkEmailDto {
   messageEn?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(100000)
+  html?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100000)
+  htmlEn?: string;
+
+  @IsOptional()
+  @IsIn(['vote', 'info'])
+  identity?: 'vote' | 'info';
+
+  @IsOptional()
   @IsArray()
   @ArrayMaxSize(500)
   @IsString({ each: true })

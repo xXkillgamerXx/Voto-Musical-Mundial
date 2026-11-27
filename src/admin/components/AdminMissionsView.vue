@@ -28,6 +28,9 @@ const missionTypes = [
   { value: "share_instagram_story", label: "Compartir en Instagram Stories" },
   { value: "follow_social", label: "Seguir red oficial" },
   { value: "visit_page", label: "Visitar noticia / pagina" },
+  { value: "read_news", label: "Leer notas en Music Mundial" },
+  { value: "comment_news", label: "Comentar en noticias" },
+  { value: "enable_notifications", label: "Activar notificaciones push" },
   { value: "follow_artist", label: "Seguir artista" },
   { value: "favorite_poll", label: "Dar like/favorito" },
   { value: "like_social_post", label: "Me gusta en publicacion" },
@@ -128,6 +131,35 @@ const missionCreationTypes = [
 ];
 
 const missionTemplates = [
+  {
+    category: "social",
+    title: "Leer 5 noticias en Music Mundial",
+    description: "Lee 5 notas distintas en Music Mundial con tu sesión iniciada.",
+    type: "read_news",
+    target: 5,
+    rewardPoints: 30,
+    icon: "fa-solid fa-newspaper",
+    actionUrl: "https://www.musicmundial.com/",
+  },
+  {
+    category: "social",
+    title: "Comentar 3 noticias",
+    description: "Deja 3 comentarios en noticias de Music Mundial.",
+    type: "comment_news",
+    target: 3,
+    rewardPoints: 25,
+    icon: "fa-solid fa-comments",
+    actionUrl: "https://www.musicmundial.com/",
+  },
+  {
+    category: "social",
+    title: "Activar notificaciones",
+    description: "Activa las notificaciones push para enterarte de noticias y votaciones.",
+    type: "enable_notifications",
+    target: 1,
+    rewardPoints: 40,
+    icon: "fa-solid fa-bell",
+  },
   {
     category: "social",
     title: "Leer una nota en Music Mundial",

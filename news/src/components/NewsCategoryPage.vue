@@ -59,7 +59,12 @@ async function load(reset = true) {
     ? getNewsPopular({ limit: 5, locale: loc.value }).catch(() => ({ items: [] }))
     : Promise.resolve(null)
   try {
-    const payload = await getNewsPosts({ page: page.value, limit: 18, category: apiSlug.value, locale: loc.value })
+    const payload = await getNewsPosts({
+      page: page.value,
+      limit: 18,
+      category: canonSlug.value === 'noticias' ? '' : apiSlug.value,
+      locale: loc.value,
+    })
     total.value = payload.total || 0
     items.value = reset ? payload.items : [...items.value, ...(payload.items || [])]
     if (reset) {

@@ -43,6 +43,8 @@ const previewSubject = ref('')
 const showPreview = ref(true)
 const verificationLocale = ref('es')
 const broadcastLocale = ref('es')
+const editorMode = ref('text')
+const mailIdentity = ref('vote')
 
 const form = ref({
   to: '',
@@ -52,7 +54,43 @@ const form = ref({
   subjectEn: 'Announcement · Music Mundial VOTING',
   messageEn:
     'Hi,\n\nWe have news on Music Mundial VOTING. Open the platform to see active polls and support your artists.\n\nThanks for being part of the community!',
+  html: '',
+  htmlEn: '',
 })
+
+const activeBroadcastHtml = computed({
+  get: () =>
+    broadcastLocale.value === 'en' ? form.value.htmlEn : form.value.html,
+  set: (value) => {
+    if (broadcastLocale.value === 'en') form.value.htmlEn = value
+    else form.value.html = value
+  },
+})
+
+const loadBaseHtmlTemplate = async () => {
+  errorMessage.value = ''
+  try {
+    const preview = await previewAdminMail({
+      subject:
+        broadcastLocale.value === 'en'
+          ? form.value.subjectEn.trim() || form.value.subject.trim()
+          : form.value.subject.trim(),
+      message:
+        broadcastLocale.value === 'en'
+          ? form.value.messageEn.trim() || form.value.message.trim()
+          : form.value.message.trim(),
+      mode: 'broadcast',
+      locale: broadcastLocale.value,
+      name: '{{name}}',
+    })
+    if (preview?.html) {
+      activeBroadcastHtml.value = preview.html
+      editorMode.value = 'html'
+    }
+  } catch (error) {
+    errorMessage.value = error?.message || 'No se pudo cargar la plantilla HTML base.'
+  }
+}
 
 const activeBroadcastSubject = computed({
   get: () =>
@@ -299,6 +337,13 @@ const refreshPreview = async () => {
       return
     }
 
+    const activeHtml =
+      editorMode.value === 'html'
+        ? (broadcastLocale.value === 'en'
+            ? form.value.htmlEn.trim() || form.value.html.trim()
+            : form.value.html.trim())
+        : ''
+
     const preview = await previewAdminMail({
       subject:
         broadcastLocale.value === 'en'
@@ -308,6 +353,7 @@ const refreshPreview = async () => {
         broadcastLocale.value === 'en'
           ? form.value.messageEn.trim() || form.value.message.trim()
           : form.value.message.trim(),
+      html: activeHtml || undefined,
       mode: sendToAll.value || selectedUserIds.value.length ? 'broadcast' : 'test',
       locale: broadcastLocale.value,
       name: broadcastLocale.value === 'en' ? 'User' : 'Usuario',
@@ -343,6 +389,13 @@ const sendTest = async () => {
   isSendingTest.value = true
 
   try {
+    const activeHtml =
+      editorMode.value === 'html'
+        ? (broadcastLocale.value === 'en'
+            ? form.value.htmlEn.trim() || form.value.html.trim()
+            : form.value.html.trim())
+        : ''
+
     lastResult.value = await sendAdminTestEmail({
       to: form.value.to.trim(),
       subject:
@@ -353,6 +406,8 @@ const sendTest = async () => {
         broadcastLocale.value === 'en'
           ? form.value.messageEn.trim() || form.value.message.trim()
           : form.value.message.trim(),
+      html: activeHtml || undefined,
+      identity: mailIdentity.value,
       mode: 'broadcast',
       locale: broadcastLocale.value,
     })
@@ -416,12 +471,15 @@ const sendBulk = async () => {
   successMessage.value = ''
   lastResult.value = null
 
-  if (!form.value.subject.trim() || !form.value.message.trim()) {
-    errorMessage.value = 'Asunto y mensaje en español son obligatorios.'
+  const isHtmlMode = editorMode.value === 'html'
+  if (!form.value.subject.trim() || (!isHtmlMode && !form.value.message.trim()) || (isHtmlMode && !form.value.html.trim())) {
+    errorMessage.value = isHtmlMode
+      ? 'Asunto y código HTML en español son obligatorios.'
+      : 'Asunto y mensaje en español son obligatorios.'
     return
   }
 
-  if (!form.value.subjectEn.trim() || !form.value.messageEn.trim()) {
+  if (!isHtmlMode && (!form.value.subjectEn.trim() || !form.value.messageEn.trim())) {
     errorMessage.value = 'Asunto y mensaje en inglés son obligatorios.'
     return
   }
@@ -454,8 +512,11 @@ const sendBulk = async () => {
     const started = await sendAdminBulkEmail({
       subject: form.value.subject.trim(),
       message: form.value.message.trim(),
-      subjectEn: form.value.subjectEn.trim(),
-      messageEn: form.value.messageEn.trim(),
+      subjectEn: form.value.subjectEn.trim() || form.value.subject.trim(),
+      messageEn: form.value.messageEn.trim() || form.value.message.trim(),
+      html: editorMode.value === 'html' ? form.value.html.trim() : undefined,
+      htmlEn: editorMode.value === 'html' ? (form.value.htmlEn.trim() || form.value.html.trim()) : undefined,
+      identity: mailIdentity.value,
       userIds: selectedUserIds.value,
       sendToAll: sendToAll.value,
     })
@@ -489,6 +550,10 @@ watch(
     form.value.message,
     form.value.subjectEn,
     form.value.messageEn,
+    form.value.html,
+    form.value.htmlEn,
+    editorMode.value,
+    mailIdentity.value,
     broadcastLocale.value,
     sendToAll.value,
     selectedUserIds.value.length,
@@ -757,6 +822,46 @@ onUnmounted(() => {
         </div>
 
         <div class="mt-4 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/5 p-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[11px] font-black uppercase tracking-wider text-slate-400">Remitente:</span>
+              <button
+                type="button"
+                class="rounded-xl px-3 py-1.5 text-xs font-black transition"
+                :class="mailIdentity === 'vote' ? 'bg-fuchsia-500 text-white' : 'bg-white/5 text-slate-300'"
+                @click="mailIdentity = 'vote'"
+              >
+                Votos (vote@)
+              </button>
+              <button
+                type="button"
+                class="rounded-xl px-3 py-1.5 text-xs font-black transition"
+                :class="mailIdentity === 'info' ? 'bg-cyan-500 text-slate-950' : 'bg-white/5 text-slate-300'"
+                @click="mailIdentity = 'info'"
+              >
+                Noticias (info@)
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                class="rounded-xl px-3 py-1.5 text-xs font-black transition"
+                :class="editorMode === 'text' ? 'bg-violet-500 text-white' : 'bg-white/5 text-slate-300'"
+                @click="editorMode = 'text'"
+              >
+                Texto
+              </button>
+              <button
+                type="button"
+                class="rounded-xl px-3 py-1.5 text-xs font-black transition"
+                :class="editorMode === 'html' ? 'bg-amber-400 text-slate-950' : 'bg-white/5 text-slate-300'"
+                @click="editorMode = 'html'"
+              >
+                &lt;/&gt; HTML
+              </button>
+            </div>
+          </div>
+
           <div>
             <label class="mb-2 block text-xs font-black uppercase tracking-[0.2em] text-slate-400">
               {{ broadcastLocale === 'en' ? 'Subject (EN)' : 'Asunto (ES)' }}
@@ -769,7 +874,7 @@ onUnmounted(() => {
             />
           </div>
 
-          <div>
+          <div v-if="editorMode === 'text'">
             <label class="mb-2 block text-xs font-black uppercase tracking-[0.2em] text-slate-400">
               {{ broadcastLocale === 'en' ? 'Message (EN)' : 'Mensaje (ES)' }}
             </label>
@@ -779,6 +884,32 @@ onUnmounted(() => {
               maxlength="5000"
               class="w-full rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm text-white outline-none transition focus:border-fuchsia-300/40"
             ></textarea>
+          </div>
+
+          <div v-else>
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <label class="block text-xs font-black uppercase tracking-[0.2em] text-amber-300">
+                {{ broadcastLocale === 'en' ? 'Custom HTML (EN)' : 'Código HTML (ES)' }}
+              </label>
+              <button
+                type="button"
+                class="rounded-xl border border-amber-300/30 bg-amber-400/10 px-3 py-1 text-[11px] font-black text-amber-200 transition hover:bg-amber-400/20"
+                @click="loadBaseHtmlTemplate"
+              >
+                Cargar plantilla base HTML
+              </button>
+            </div>
+            <textarea
+              v-model="activeBroadcastHtml"
+              rows="14"
+              maxlength="100000"
+              spellcheck="false"
+              placeholder="<html><body>... Puedes usar {{name}} ...</body></html>"
+              class="w-full rounded-2xl border border-amber-300/25 bg-[#0a0c18] px-4 py-3 font-mono text-xs leading-relaxed text-amber-100 outline-none transition focus:border-amber-300/60"
+            ></textarea>
+            <p class="mt-1.5 text-[11px] text-slate-400">
+              Puedes editar cualquier etiqueta, estilos inline, imágenes y botones. Variables disponibles: <code class="text-amber-200">&#123;&#123;name&#125;&#125;</code>.
+            </p>
           </div>
 
           <p class="text-xs text-slate-500">

@@ -79,6 +79,24 @@ export class NewsAdminController {
     return this.news.adminAuthors(locale, q, user);
   }
 
+  @Post('authors')
+  createAuthor(
+    @CurrentUser() user: NewsActor,
+    @Body()
+    body: {
+      locale?: string;
+      name?: string;
+      bio?: string;
+      website?: string;
+      photoUrl?: string;
+      socials?: Record<string, unknown> | null;
+      linkedUserId?: string | null;
+    },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminCreateAuthor(body);
+  }
+
   @Patch('authors/:id')
   updateAuthor(
     @CurrentUser() user: NewsActor,
@@ -90,11 +108,22 @@ export class NewsAdminController {
       bio?: string;
       website?: string;
       photoUrl?: string;
+      socials?: Record<string, unknown> | null;
       linkedUserId?: string | null;
     },
   ) {
     this.assertFullAdmin(user);
     return this.news.adminUpdateAuthor(id, body);
+  }
+
+  @Post('authors/:id/copy-to-locale')
+  copyAuthorToLocale(
+    @CurrentUser() user: NewsActor,
+    @Param('id') id: string,
+    @Body() body: { locale?: string; targetLocale?: string },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.copyAuthorToLocale(id, body);
   }
 
   @Post('authors/:id/transfer-posts')
@@ -181,9 +210,20 @@ export class NewsAdminController {
     @CurrentUser() user: NewsActor,
     @Param('id') id: string,
     @Query('locale') locale?: string,
+    @Query('status') status?: string,
   ) {
     this.assertFullAdmin(user);
-    return this.news.adminListComments(id, locale);
+    return this.news.adminListComments(id, locale, status);
+  }
+
+  @Patch('posts/:id/comments-mode')
+  updatePostCommentsMode(
+    @CurrentUser() user: NewsActor,
+    @Param('id') id: string,
+    @Body() body: { locale?: string; commentsMode?: string },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminSetPostCommentsMode(id, body?.locale, body?.commentsMode);
   }
 
   @Get('posts/:id')
@@ -207,6 +247,17 @@ export class NewsAdminController {
     @CurrentUser() user: NewsActor,
   ) {
     return this.news.update(id, body, user);
+  }
+
+  @Patch('comments/:id')
+  moderateComment(
+    @CurrentUser() user: NewsActor,
+    @Param('id') id: string,
+    @Query('locale') locale?: string,
+    @Body() body?: { status?: string },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminModerateComment(id, locale, body?.status);
   }
 
   @Delete('comments/:id')

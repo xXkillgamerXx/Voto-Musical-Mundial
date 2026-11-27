@@ -95,42 +95,71 @@ export const websiteNode = (origin: string, locale: 'es' | 'en') => {
   }
 }
 
+const toHttpsUrl = (raw?: string) => {
+  const value = String(raw || '').trim()
+  if (!value) return ''
+  return /^http:\/\//i.test(value) ? value.replace(/^http:\/\//i, 'https://') : value
+}
+
+const isOrganizationAuthor = (name?: string, authorUrl?: string) => {
+  const clean = String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+  if (
+    clean === 'music mundial' ||
+    clean === 'musicmundial' ||
+    clean === 'redacción music mundial' ||
+    clean === 'redaccion music mundial' ||
+    clean === 'music mundial staff'
+  ) {
+    return true
+  }
+  const slug = String(authorUrl || '').toLowerCase()
+  return /\/author\/music-?mundial\/?$/.test(slug)
+}
+
 export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
-  const origin = input.origin.replace(/\/$/, '')
-  const url = input.url.replace(/\/$/, '') || origin
+  const origin = toHttpsUrl(input.origin).replace(/\/$/, '')
+  const url = toHttpsUrl(input.url).replace(/\/$/, '') || origin
   const lang = languageOf(input.locale)
   const year = Number(String(input.published || '').slice(0, 4)) || new Date().getFullYear()
   const pageId = `${url}/#webpage`
   const snippetId = `${url}/#richSnippet`
   const crumbId = `${url}/#breadcrumb`
   const home = siteHome(origin, input.locale).replace(/\/$/, '') || origin
-  const authorUrl = input.authorUrl ? (/^https?:\/\//i.test(input.authorUrl) ? input.authorUrl : `${origin}${input.authorUrl}`) : ''
+  const authorUrl = input.authorUrl
+    ? toHttpsUrl(/^https?:\/\//i.test(input.authorUrl) ? input.authorUrl : `${origin}${input.authorUrl}`)
+    : ''
+  const authorImage = toHttpsUrl(input.authorImage)
   const authorId = authorUrl || `${url}/#author`
+  const authorIsOrg = isOrganizationAuthor(input.author, authorUrl)
   const keywords = (input.keywords || []).map((item) => String(item || '').trim()).filter(Boolean)
   const sections = (input.sections || []).map((item) => String(item || '').trim()).filter(Boolean)
-  const imageId = input.image
+  const imageId = toHttpsUrl(input.image)
   const articleLang = articleLanguage(input.locale)
   const imageCaption = input.imageCaption || input.title
   const videos = [...new Set((input.videos || []).map((id) => String(id || '').trim()).filter(Boolean))]
 
-  const person = input.author
-    ? compact({
-        '@type': 'Person',
-        '@id': authorId,
-        name: input.author,
-        url: authorUrl || undefined,
-        image: input.authorImage
-          ? {
-              '@type': 'ImageObject',
-              '@id': input.authorImage,
-              url: input.authorImage,
-              caption: input.author,
-            }
-          : undefined,
-        inLanguage: lang,
-        worksFor: { '@id': ORG_ID },
-      })
-    : null
+  const person =
+    input.author && !authorIsOrg
+      ? compact({
+          '@type': 'Person',
+          '@id': authorId,
+          name: input.author,
+          url: authorUrl || undefined,
+          image: authorImage
+            ? {
+                '@type': 'ImageObject',
+                '@id': authorImage,
+                url: authorImage,
+                caption: input.author,
+              }
+            : undefined,
+          inLanguage: lang,
+          worksFor: { '@id': ORG_ID },
+        })
+      : null
 
   const crumbs = [
     {
@@ -161,16 +190,12 @@ export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
       '@id': `${url}/#video-${id}`,
       name: input.title,
       description: input.description,
-      thumbnailUrl: input.image,
+      thumbnailUrl: imageId,
       uploadDate: input.published || undefined,
       embedUrl: `https://www.youtube.com/embed/${id}`,
       contentUrl: `https://www.youtube.com/watch?v=${id}`,
       isFamilyFriendly: true,
-      publisher: {
-        '@type': 'NewsMediaOrganization',
-        '@id': ORG_ID,
-        name: SITE_NAME,
-      },
+      publisher: { '@id': ORG_ID },
       inLanguage: articleLang,
       isPartOf: { '@id': pageId },
       mainEntityOfPage: { '@id': url },
@@ -186,10 +211,10 @@ export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
         headline: input.title,
         name: input.title,
         description: input.description,
-        image: input.image
+        image: imageId
           ? {
               '@type': 'ImageObject',
-              url: input.image,
+              url: imageId,
               width: 1600,
               height: 900,
               caption: imageCaption,
@@ -199,22 +224,13 @@ export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
         dateModified: input.modified || input.published || undefined,
         keywords: keywords.length ? keywords.join(', ') : undefined,
         articleSection: input.categoryName || (sections.length ? sections[0] : undefined),
-        author: person
-          ? compact({
-              '@type': 'Person',
-              '@id': authorId,
-              name: input.author,
-              url: authorUrl || undefined,
-              image: input.authorImage || undefined,
-            })
-          : undefined,
+        author: authorIsOrg
+          ? { '@id': ORG_ID }
+          : person
+            ? { '@id': authorId }
+            : undefined,
         video: videoNodes.length ? videoNodes.map((item) => ({ '@id': item['@id'] })) : undefined,
-        publisher: {
-          '@type': 'NewsMediaOrganization',
-          '@id': ORG_ID,
-          name: SITE_NAME,
-          logo: publisherLogo(),
-        },
+        publisher: { '@id': ORG_ID },
         mainEntityOfPage: {
           '@type': 'WebPage',
           '@id': url,
@@ -269,10 +285,13 @@ export const buildAuthorProfileGraph = (input: {
   name: string
   description: string
   image?: string
+  sameAs?: string[]
 }) => {
-  const origin = input.origin.replace(/\/$/, '')
-  const url = input.url.replace(/\/$/, '') || origin
+  const origin = toHttpsUrl(input.origin).replace(/\/$/, '')
+  const url = toHttpsUrl(input.url).replace(/\/$/, '') || origin
+  const image = toHttpsUrl(input.image)
   const lang = languageOf(input.locale)
+  const authorIsOrg = isOrganizationAuthor(input.name, url)
   const personId = `${url}/#person`
   const pageId = `${url}/#webpage`
   const crumbId = `${url}/#breadcrumb`
@@ -289,19 +308,22 @@ export const buildAuthorProfileGraph = (input: {
         description: input.description,
         inLanguage: lang,
         isPartOf: { '@id': websiteId(input.locale) },
-        about: { '@id': personId },
-        primaryImageOfPage: input.image ? { '@id': input.image } : undefined,
+        about: { '@id': authorIsOrg ? ORG_ID : personId },
+        primaryImageOfPage: image ? { '@id': image } : undefined,
         breadcrumb: { '@id': crumbId },
       }),
-      compact({
-        '@type': 'Person',
-        '@id': personId,
-        name: input.name,
-        url,
-        image: input.image || undefined,
-        jobTitle: input.locale === 'es' ? 'Redactor' : 'Author',
-        worksFor: { '@id': ORG_ID },
-      }),
+      authorIsOrg
+        ? null
+        : compact({
+            '@type': 'Person',
+            '@id': personId,
+            name: input.name,
+            url,
+            image: image || undefined,
+            sameAs: input.sameAs?.length ? input.sameAs : undefined,
+            jobTitle: input.locale === 'es' ? 'Redactor' : 'Author',
+            worksFor: { '@id': ORG_ID },
+          }),
       {
         '@type': 'BreadcrumbList',
         '@id': crumbId,
@@ -310,6 +332,6 @@ export const buildAuthorProfileGraph = (input: {
           { '@type': 'ListItem', position: 2, name: input.name, item: url },
         ],
       },
-    ],
+    ].filter(Boolean),
   }
 }

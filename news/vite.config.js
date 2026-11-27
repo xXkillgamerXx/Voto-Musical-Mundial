@@ -7,7 +7,7 @@ import vue from '@vitejs/plugin-vue'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '..')
 
-/** Write crawler-ready HTML shells so Discord/OG see chart titles (SPA index.html alone is home SEO). */
+/** Write crawler-ready HTML shells so Google/Discord/OG see per-chart SEO (SPA index.html alone is home SEO). */
 const chartSeoShells = () => ({
   name: 'chart-seo-shells',
   closeBundle() {
@@ -15,30 +15,74 @@ const chartSeoShells = () => ({
     const indexPath = path.join(outDir, 'index.html')
     if (!fs.existsSync(indexPath)) return
     const source = fs.readFileSync(indexPath, 'utf8')
-    const shells = [
+    const charts = [
       {
-        file: path.join(outDir, '_seo', 'charts-radio.html'),
-        lang: 'en',
-        title: 'United States radio chart airplay — Music Mundial',
-        ogTitle: 'United States radio chart airplay',
-        description:
-          'United States radio chart airplay: most played songs on US radio (spins + audience) on Music Mundial.',
-        url: 'https://www.musicmundial.com/charts/radio/',
-        locale: 'en_US',
-        localeAlt: 'es_ES',
+        slug: 'radio',
+        title: 'US Radio Airplay Chart – Most Played Songs This Week',
+        descEn: 'US Radio Airplay Chart: most played songs on US radio this week (spins and audience) on Music Mundial.',
+        descEs: 'US Radio Airplay Chart: canciones más tocadas en la radio de EE. UU. esta semana en Music Mundial.',
       },
       {
-        file: path.join(outDir, '_seo', 'es-charts-radio.html'),
-        lang: 'es',
-        title: 'United States radio chart airplay — Music Mundial',
-        ogTitle: 'United States radio chart airplay',
-        description:
-          'United States radio chart airplay: canciones más tocadas en radio de EE. UU. (spins + audiencia) en Music Mundial.',
-        url: 'https://www.musicmundial.com/es/charts/radio/',
-        locale: 'es_ES',
-        localeAlt: 'en_US',
+        slug: 'spotify-daily',
+        title: 'Spotify Global Daily Chart – Most Streamed Songs Today',
+        descEn: 'Spotify Global Daily Chart: the most streamed songs worldwide today on Spotify, updated daily on Music Mundial.',
+        descEs: 'Spotify Global Daily Chart: las canciones más escuchadas hoy en Spotify a nivel mundial en Music Mundial.',
+      },
+      {
+        slug: 'listeners',
+        title: 'Spotify Monthly Listeners Chart – Top Artists Right Now',
+        descEn: 'Spotify Monthly Listeners Chart: top artists with the most monthly listeners right now on Spotify.',
+        descEs: 'Spotify Monthly Listeners Chart: artistas con más oyentes mensuales en Spotify ahora mismo en Music Mundial.',
+      },
+      {
+        slug: 'youtube',
+        title: 'YouTube Most Viewed Videos – Last 24 Hours',
+        descEn: 'YouTube Most Viewed Videos in the last 24 hours: top music videos ranked by daily views on Music Mundial.',
+        descEs: 'YouTube Most Viewed Videos en las últimas 24 horas: los videos musicales más vistos del día en Music Mundial.',
+      },
+      {
+        slug: 'trending',
+        title: 'YouTube Trending Worldwide – Top Videos Right Now',
+        descEn: 'YouTube Trending Worldwide: the top trending music videos globally right now on Music Mundial.',
+        descEs: 'YouTube Trending Worldwide: los videos musicales en tendencia mundial ahora mismo en Music Mundial.',
+      },
+      {
+        slug: 'countries',
+        title: 'YouTube No. 1 Videos by Country – Top Song Per Country',
+        descEn: 'YouTube No. 1 Videos by Country: the top #1 song in every country right now on Music Mundial.',
+        descEs: 'YouTube No. 1 Videos by Country: la canción número 1 en YouTube por país ahora mismo en Music Mundial.',
       },
     ]
+    const shells = charts.flatMap((chart) => {
+      const enUrl = `https://www.musicmundial.com/charts/${chart.slug}/`
+      const esUrl = `https://www.musicmundial.com/es/charts/${chart.slug}/`
+      return [
+        {
+          file: path.join(outDir, '_seo', `charts-${chart.slug}.html`),
+          lang: 'en',
+          title: chart.title,
+          ogTitle: chart.title,
+          description: chart.descEn,
+          url: enUrl,
+          enUrl,
+          esUrl,
+          locale: 'en_US',
+          localeAlt: 'es_ES',
+        },
+        {
+          file: path.join(outDir, '_seo', `es-charts-${chart.slug}.html`),
+          lang: 'es',
+          title: chart.title,
+          ogTitle: chart.title,
+          description: chart.descEs,
+          url: esUrl,
+          enUrl,
+          esUrl,
+          locale: 'es_ES',
+          localeAlt: 'en_US',
+        },
+      ]
+    })
     for (const shell of shells) {
       let html = source
         .replace(/<html\b[^>]*>/i, `<html lang="${shell.lang}">`)
@@ -50,6 +94,26 @@ const chartSeoShells = () => ({
         .replace(
           /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i,
           `<link rel="canonical" href="${shell.url}">`,
+        )
+        .replace(
+          /<link\s+rel="alternate"\s+hreflang="es"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="alternate" hreflang="es" href="${shell.esUrl}" />`,
+        )
+        .replace(
+          /<link\s+rel="alternate"\s+hreflang="es-ES"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="alternate" hreflang="es-ES" href="${shell.esUrl}" />`,
+        )
+        .replace(
+          /<link\s+rel="alternate"\s+hreflang="en"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="alternate" hreflang="en" href="${shell.enUrl}" />`,
+        )
+        .replace(
+          /<link\s+rel="alternate"\s+hreflang="en-US"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="alternate" hreflang="en-US" href="${shell.enUrl}" />`,
+        )
+        .replace(
+          /<link\s+rel="alternate"\s+hreflang="x-default"\s+href="[^"]*"\s*\/?>/i,
+          `<link rel="alternate" hreflang="x-default" href="${shell.enUrl}" />`,
         )
         .replace(
           /<meta\s+property="og:locale"\s+content="[^"]*">/i,

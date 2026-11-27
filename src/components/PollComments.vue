@@ -695,9 +695,6 @@ onUnmounted(() => {
             }}
           </span>
         </button>
-        <span class="rounded-full border border-fuchsia-300/20 bg-fuchsia-500/10 px-3 py-1 text-sm font-black text-fuchsia-100">
-          {{ displayCommentsTotal }}
-        </span>
       </div>
     </div>
 
@@ -868,10 +865,7 @@ onUnmounted(() => {
       </article>
     </div>
 
-    <div class="mt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-between">
-      <p class="text-center text-[10px] font-black uppercase tracking-[0.2em] text-slate-500 sm:text-left">
-        {{ $t('widgets.comments.count', { count: displayCommentsTotal }) }}
-      </p>
+    <div class="mt-6 flex flex-col items-center gap-3 sm:flex-row sm:justify-end">
       <div
         class="inline-flex flex-wrap items-center justify-center gap-1 rounded-2xl border border-white/10 bg-white/5 p-1"
         role="tablist"
@@ -1081,9 +1075,6 @@ onUnmounted(() => {
       v-if="comments.length"
       class="mt-5 flex flex-col items-center gap-3"
     >
-      <p class="text-[10px] font-black uppercase tracking-[0.2em] text-slate-500">
-        {{ $t('widgets.comments.showingOf', { shown: visibleComments.length, total: displayCommentsTotal }) }}
-      </p>
       <button
         v-if="hasMoreComments"
         type="button"

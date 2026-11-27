@@ -284,6 +284,10 @@ export class NewsShareController {
         name,
         description: descriptionRaw,
         image: imageRaw,
+        sameAs: [
+          ...Object.values((author as { socials?: Record<string, string> }).socials || {}),
+          (author as { website?: string }).website || '',
+        ].filter((v) => /^https?:\/\//i.test(String(v || ''))),
       }),
     ).replace(/</g, '\\u003c');
     const pageTitle = escapeHtml(`${name}, Author at ${SITE_NAME}`);

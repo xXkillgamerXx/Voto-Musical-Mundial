@@ -15,6 +15,9 @@ export const SERVER_MANAGED_MISSION_TYPES = new Set([
   'daily_view_polls',
   'daily_poll',
   'visit_page',
+  'read_news',
+  'comment_news',
+  'enable_notifications',
   'follow_social',
   'like_social_post',
   'comment_social_post',
@@ -30,6 +33,7 @@ export const SERVER_MANAGED_MISSION_TYPES = new Set([
 
 export const MISSION_VISIT_TYPES = new Set([
   'visit_page',
+  'read_news',
   'follow_social',
   'like_social_post',
   'comment_social_post',
@@ -46,9 +50,12 @@ const SHARE_PLATFORM_MISSION_TYPES: Record<string, string> = {
 
 const utcDayKey = () => new Date().toISOString().slice(0, 10);
 
-type MissionAwardResult = {
+export type MissionAwardResult = {
   awarded: boolean;
   progress: number;
+  target: number;
+  rewardPoints: number;
+  title: string;
   pointsAfter: number | null;
   missionId: string;
 };
@@ -168,6 +175,14 @@ export class MissionProgressService {
     return this.progressForTypes(userId, [missionType, 'share_poll'], 1);
   }
 
+  async trackNewsComment(userId: bigint) {
+    return this.progressForTypes(userId, ['comment_news'], 1);
+  }
+
+  async trackNotificationsEnabled(userId: bigint) {
+    return this.progressForTypes(userId, ['enable_notifications'], 1);
+  }
+
   async trackProfileComplete(user: {
     id: bigint;
     username?: string | null;
@@ -240,6 +255,9 @@ export class MissionProgressService {
 
     return {
       missionId: String(serialized.missionId),
+      title: mission.title,
+      target: Number(mission.target || 1),
+      rewardPoints: Number(mission.rewardPoints || 0),
       awarded: Boolean(serialized.awarded),
       progress: Number(serialized.progress || 0),
       pointsAfter:

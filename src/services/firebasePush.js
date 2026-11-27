@@ -60,6 +60,9 @@ const getMessagingInstance = async () => {
   return messaging
 }
 
+const DEFAULT_FIREBASE_VAPID_KEY =
+  'BNQEx4dNvUVEV_CJ1qV64yzOA3xXPB2Y30EN_m4RLTf22tbVe_E1lkV-jNK7lbh4pbTxN2aOAN5mLPUMdYcRZuc'
+
 const registerMessagingWorker = async () => {
   if (!('serviceWorker' in navigator)) return null
   const registration = await navigator.serviceWorker.register('/firebase-messaging-sw.js')
@@ -83,7 +86,7 @@ export const requestAndRegisterPushToken = async () => {
   }
 
   const registration = await registerMessagingWorker()
-  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY || undefined
+  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY || DEFAULT_FIREBASE_VAPID_KEY
   let token = ''
   try {
     token = await getToken(instance, {
@@ -108,9 +111,15 @@ export const requestAndRegisterPushToken = async () => {
   }
 
   window.localStorage.setItem(tokenStorageKey, token)
-  await registerPushToken(token, permission)
+  const serverResponse = await registerPushToken(token, permission)
 
-  return { ok: true, token, permission }
+  return {
+    ok: true,
+    token,
+    permission,
+    missionUpdates: Array.isArray(serverResponse?.missionUpdates) ? serverResponse.missionUpdates : [],
+    pointsAwarded: Number(serverResponse?.pointsAwarded || 0),
+  }
 }
 
 export const listenForegroundPushMessages = async (callback) => {

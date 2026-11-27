@@ -147,7 +147,7 @@ export class MissionsService {
         const localized = localizeMission(withMissionLocales(missionData), lang);
         let progress = completion?.progress || 0;
 
-        if (mission.type === 'visit_page' && !completion?.rewardedAt) {
+        if ((mission.type === 'visit_page' || mission.type === 'read_news') && !completion?.rewardedAt) {
           const uniquePages = await this.redis.client.scard(this.visitPagesKey(mission.id, userId));
           progress = Math.max(progress, Number(uniquePages || 0));
         }
@@ -290,7 +290,7 @@ export class MissionsService {
 
   async reportAuthenticatedVisit(userId: bigint, pageUrl: string) {
     const missions = await this.prisma.mission.findMany({
-      where: { active: true, type: 'visit_page' },
+      where: { active: true, type: { in: ['visit_page', 'read_news'] } },
       include: {
         completions: {
           where: { userId },
@@ -314,13 +314,21 @@ export class MissionsService {
         continue;
       }
 
-      const config = this.getVisitConfig(mission);
-      if (!this.pageMatchesVisitConfig(config, pageUrl)) {
-        continue;
+      if (mission.type === 'read_news') {
+        if (!this.isNewsArticleUrl(pageUrl)) {
+          continue;
+        }
+      } else {
+        const config = this.getVisitConfig(mission);
+        if (!this.pageMatchesVisitConfig(config, pageUrl)) {
+          continue;
+        }
       }
 
       try {
-        const result = await this.recordPageVisit(mission, userId, pageUrl);
+        const result = await this.recordPageVisit(mission, userId, pageUrl, {
+          requireAccepted: false,
+        });
         updates.push({
           missionId: mission.id.toString(),
           title: mission.title,
@@ -387,6 +395,65 @@ export class MissionsService {
       .filter(Boolean);
     const hosts = new Set(['vote.musicmundial.com', 'musicmundial.com', 'localhost', '127.0.0.1', ...configured]);
     return hosts.has(page.host);
+  }
+
+  private isNewsArticleUrl(url: string) {
+    const page = normalizePath(url);
+    if (!page || !this.isAppOwnedUrl(url)) {
+      return false;
+    }
+    const segments = page.path.split('/').filter(Boolean);
+    if (!segments.length) return false;
+    if (segments[0] === 'es' || segments[0] === 'en') {
+      segments.shift();
+    }
+    if (segments.length !== 1) return false;
+    const slug = segments[0];
+    const nonArticle = new Set([
+      'vote',
+      'admin',
+      'charts',
+      'categoria',
+      'category',
+      'categorias',
+      'categories',
+      'tag',
+      'author',
+      'user',
+      'perfil',
+      'profile',
+      'forum',
+      'foro',
+      'kpop',
+      'k-pop',
+      'pop',
+      'viral',
+      'series',
+      'noticias',
+      'news',
+      'celebridades',
+      'celebrities',
+      'entretenimiento',
+      'entertainment',
+      'peliculas',
+      'movies',
+      'k-drama',
+      'redes-sociales',
+      'social-network',
+      'about-us',
+      'sobre-nosotros',
+      'terms-and-conditions',
+      'terminos-y-condiciones',
+      'cookies',
+      'privacy-policy',
+      'politica-de-privacidad',
+      'dmca',
+      'contact-us',
+      'contactanos',
+      'eliminar-cuenta',
+      'delete-account',
+    ]);
+    return !nonArticle.has(slug) && slug.length >= 4;
   }
 
   private pageMatchesVisitConfig(config: VisitConfig, pageUrl: string) {
@@ -470,8 +537,13 @@ export class MissionsService {
     options: { requireAccepted?: boolean } = {},
   ) {
     const config = this.getVisitConfig(mission);
+    const isReadNews = mission.type === 'read_news';
 
-    if (!this.pageMatchesVisitConfig(config, pageUrl)) {
+    if (isReadNews) {
+      if (!this.isNewsArticleUrl(pageUrl)) {
+        throw new BadRequestException('Visita una noticia de Music Mundial para sumar progreso.');
+      }
+    } else if (!this.pageMatchesVisitConfig(config, pageUrl)) {
       throw new BadRequestException('La pagina visitada no coincide con la mision.');
     }
 

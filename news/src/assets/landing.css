@@ -5541,6 +5541,46 @@ html[data-theme="dark"] .article-cover figcaption {
   font-weight: 800;
 }
 
+.author-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  margin-top: 10px;
+}
+
+.author-socials {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.author-social-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--off);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: border-color 0.16s ease, background 0.16s ease, color 0.16s ease;
+}
+
+.author-social-pill:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.author-social-pill svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
 .article-lead {
   font-size: 20px;
   line-height: 1.55;
@@ -9501,3 +9541,186 @@ html[data-theme='dark'] .forum-loader-copy {
     min-height: 280px;
   }
 }
+
+/* Per-note comments moderation (News & News Admin) */
+.mm-comments-mod-banner {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--sub);
+  background: rgba(34, 93, 245, 0.08);
+  border: 1px solid rgba(34, 93, 245, 0.22);
+}
+
+.mm-comment-pending {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+[data-theme='dark'] .mm-comment-pending {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.2);
+}
+
+.na-comment-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.na-comment-tab {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--sub);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.na-comment-tab.on {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+
+.na-comment-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.na-comment-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.na-comment-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(100, 116, 139, 0.15);
+  color: var(--sub);
+}
+
+.na-comment-pill[data-status='pending'] {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+}
+
+.na-comment-pill[data-status='approved'] {
+  background: rgba(22, 163, 74, 0.16);
+  color: #15803d;
+}
+
+.na-comment-pill[data-status='rejected'] {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+}
+
+.na-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.na-btn-mini {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.na-btn-mini.ok {
+  border-color: rgba(22, 163, 74, 0.45);
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.na-btn-mini.warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.1);
+}
+
+/* News push notifications & Vote points bridge */
+.notice-push-cta {
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(34, 93, 245, 0.08);
+  border: 1px solid rgba(34, 93, 245, 0.24);
+}
+
+.notice-push-cta p {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.notice-push-cta button {
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fff;
+  background: var(--blue);
+  cursor: pointer;
+}
+
+.notice-push-cta button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.notice-push-cta small,
+.notice-push-ok {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #16a34a;
+}
+
+.notice-empty {
+  margin: 10px 0 4px;
+  font-size: 13px;
+  color: var(--sub);
+  text-align: center;
+}
+
+.account-points-link {
+  display: block;
+  margin: 4px 0 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--blue) !important;
+  background: rgba(34, 93, 245, 0.1);
+  text-decoration: none;
+}
+
+

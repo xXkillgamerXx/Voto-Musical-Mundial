@@ -5,6 +5,7 @@ import { onStoredAuthChange } from '../../../src/services/api/client'
 import { getNewsComments, postNewsComment, reactNewsComment } from '../../../src/services/api/newsApi'
 import { t } from '../lib/copy'
 import { withLocale } from '../lib/locale'
+import { showMissionNotice } from '../lib/missionVisit'
 import { formatNewsDate } from '../lib/news'
 import NewsCommentReportModal from './NewsCommentReportModal.vue'
 
@@ -20,6 +21,7 @@ type CommentItem = {
   authorPhotoUrl?: string
   body: string
   gif?: CommentGif | null
+  status?: 'approved' | 'pending' | 'rejected'
   createdAt?: string
   score?: number
   myVote?: number
@@ -45,8 +47,15 @@ const REACTIONS: Array<{ key: ReactionKey; emoji: string }> = [
   { key: 'fire', emoji: '🔥' },
 ]
 
-const props = defineProps<{ slug: string; locale?: string }>()
+const props = defineProps<{ slug: string; locale?: string; commentsMode?: 'open' | 'moderated' | 'disabled' }>()
 const loc = computed(() => (props.locale === 'en' ? 'en' : 'es'))
+const activeCommentsMode = ref<'open' | 'moderated' | 'disabled'>(props.commentsMode || 'open')
+watch(
+  () => props.commentsMode,
+  (next) => {
+    if (next) activeCommentsMode.value = next
+  },
+)
 const items = ref<CommentItem[]>([])
 const loading = ref(true)
 const sending = ref(false)
@@ -309,6 +318,9 @@ const load = async () => {
   expandedThreads.value = {}
   try {
     const payload = await getNewsComments(props.slug, loc.value)
+    if (payload.commentsMode) {
+      activeCommentsMode.value = payload.commentsMode
+    }
     items.value = (payload.items || []).map((item: CommentItem) => normalizeComment(item))
   } catch {
     items.value = []
@@ -455,8 +467,17 @@ const send = async () => {
     selectedGif.value = null
     replyTo.value = null
     sendStatus.value = 'ok'
-    sendFeedback.value = t(loc.value, 'commentsSent')
+    sendFeedback.value = created?.pending
+      ? loc.value === 'en'
+        ? 'Your comment was submitted and is awaiting moderation.'
+        : 'Tu comentario fue enviado y está pendiente de aprobación.'
+      : t(loc.value, 'commentsSent')
     clearSendFeedbackSoon()
+    const missionUpdates = Array.isArray(created?.missionUpdates) ? created.missionUpdates : []
+    const missionHit = missionUpdates.find((row: { awarded?: boolean; progress?: number }) => row?.awarded || Number(row?.progress || 0) > 0)
+    if (missionHit) {
+      showMissionNotice(missionHit, { kind: 'comment', force: true })
+    }
     if (!next.parentId) {
       sortMode.value = 'recent'
       visibleCount.value = Math.max(visibleCount.value, 1)
@@ -507,7 +528,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="mm-comments" aria-label="comentarios">
+  <section v-if="activeCommentsMode !== 'disabled'" class="mm-comments" aria-label="comentarios">
     <div class="mm-comments-head">
       <h2>
         {{ t(loc, 'commentsTitle') }}
@@ -523,6 +544,14 @@ onUnmounted(() => {
         </button>
       </div>
     </div>
+
+    <p v-if="activeCommentsMode === 'moderated'" class="mm-comments-mod-banner">
+      {{
+        loc === 'en'
+          ? 'Comments on this article are reviewed manually before appearing publicly.'
+          : 'Los comentarios en esta nota se revisan manualmente antes de publicarse.'
+      }}
+    </p>
 
     <div v-if="signedIn" class="mm-composer" :class="{ 'is-sending': sending, [`is-${sendStatus}`]: sendStatus !== 'idle' }">
       <div class="mm-composer-avatar" aria-hidden="true">
@@ -622,6 +651,9 @@ onUnmounted(() => {
               >{{ thread.root.authorName }}</a>
               <b v-else class="mm-comment-name">{{ thread.root.authorName }}</b>
               <span class="mm-comment-badge" :data-tone="badgeFor(thread.root.authorName).key">{{ badgeFor(thread.root.authorName).label }}</span>
+              <span v-if="thread.root.status === 'pending'" class="mm-comment-pending">
+                {{ loc === 'en' ? 'Pending approval' : 'Pendiente de aprobación' }}
+              </span>
               <time>{{ relativeTime(thread.root.createdAt) }}</time>
             </div>
           </div>

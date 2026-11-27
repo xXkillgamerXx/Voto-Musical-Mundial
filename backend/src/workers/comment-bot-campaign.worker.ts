@@ -91,20 +91,21 @@ export class CommentBotCampaignWorker implements OnModuleDestroy {
 
     const elapsed = Math.max(0, now - startedAt);
     const progress = Math.min(1, elapsed / durationMs);
-    const curved = progress * progress * (3 - 2 * progress);
-    const jitter = 0.9 + Math.random() * 0.2;
-    const targetApplied = Math.min(total, Math.floor(total * curved * jitter));
-    let due = Math.max(0, targetApplied - applied);
+    const smooth = progress * progress * (3 - 2 * progress);
+    const curved = progress * 0.4 + smooth * 0.6;
+    const targetApplied = Math.min(total, Math.floor(total * curved));
+    let due = targetApplied - applied;
+
+    // Respect configured duration: never emit comments ahead of schedule.
+    if (due <= 0) {
+      return;
+    }
 
     const maxBurst = Math.max(
       1,
-      Math.min(MAX_BURST, Math.ceil(total / Math.max(30, campaign.durationSeconds / 5))),
+      Math.min(MAX_BURST, Math.ceil(total / Math.max(1, campaign.durationSeconds / 5))),
     );
     due = Math.min(due, maxBurst, remaining);
-
-    if (due <= 0 && remaining > 0 && Math.random() < 0.25) {
-      due = 1;
-    }
 
     if (due <= 0) {
       return;

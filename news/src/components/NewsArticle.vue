@@ -334,7 +334,12 @@ watch(bodyHtml, async () => {
           </div>
           <p v-if="copiedShare" class="article-share-copied">{{ t(loc, 'shareCopied') }}</p>
         </div>
-        <NewsComments :slug="post.slug" :locale="loc" />
+        <NewsComments
+          v-if="post.commentsMode !== 'disabled'"
+          :slug="post.slug"
+          :locale="loc"
+          :comments-mode="post.commentsMode || 'open'"
+        />
       </article>
       </div>
       <aside v-if="popular.length || popularLoading" class="most-read">

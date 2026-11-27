@@ -12,6 +12,7 @@ import {
   reportMissionShareAction,
   reportMissionVisitProgress,
 } from '../services/api/missionsApi'
+import { requestAndRegisterPushToken } from '../services/firebasePush'
 import { routePath } from '../utils/localizedRoutes'
 
 const props = defineProps({
@@ -26,6 +27,7 @@ const isPage = computed(() => props.variant === 'page')
 
 const MISSION_VISIT_TYPES = new Set([
   'visit_page',
+  'read_news',
   'follow_social',
   'like_social_post',
   'comment_social_post',
@@ -42,6 +44,8 @@ const PASSIVE_MISSION_TYPES = new Set([
   'daily_poll',
   'vote_count',
   'follow_artist',
+  'comment_news',
+  'enable_notifications',
   'complete_profile',
 ])
 
@@ -405,8 +409,16 @@ const missionActionLabel = (mission) => {
     return t('home.missions.cta.follow')
   }
 
-  if (mission?.type === 'visit_page') {
+  if (mission?.type === 'visit_page' || mission?.type === 'read_news') {
     return t('home.missions.cta.read')
+  }
+
+  if (mission?.type === 'comment_news') {
+    return locale.value === 'en' ? 'Go to News & comment' : 'Ir a noticias y comentar'
+  }
+
+  if (mission?.type === 'enable_notifications') {
+    return locale.value === 'en' ? 'Enable notifications' : 'Activar notificaciones'
   }
 
   if (mission?.type?.startsWith('share_')) {
@@ -767,6 +779,38 @@ const performMissionAction = async (mission) => {
       missionActionInProgress.value = false
     }
 
+    return
+  }
+
+  if (mission.type === 'enable_notifications') {
+    const wasDone = mission.done
+    try {
+      missionActionInProgress.value = true
+      const result = await requestAndRegisterPushToken()
+      if (result?.ok) {
+        const hit = Array.isArray(result.missionUpdates)
+          ? result.missionUpdates.find((row) => String(row.missionId) === String(mission.id))
+          : null
+        if (hit?.pointsAfter != null) {
+          applyUpdatedPoints(hit.pointsAfter)
+        }
+        await syncMissionFromServer(mission, wasDone)
+      } else {
+        actionMessage.value =
+          locale.value === 'en'
+            ? 'Please allow notifications in your browser to complete this mission.'
+            : 'Permite las notificaciones en tu navegador para completar esta misión.'
+      }
+    } catch {
+      actionMessage.value = translate('home.missions.registerError')
+    } finally {
+      missionActionInProgress.value = false
+    }
+    return
+  }
+
+  if (mission.type === 'comment_news') {
+    window.open(mission.actionUrl || 'https://www.musicmundial.com/', '_blank', 'noopener,noreferrer')
     return
   }
 

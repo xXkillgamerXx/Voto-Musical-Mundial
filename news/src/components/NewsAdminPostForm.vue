@@ -9,7 +9,9 @@ import {
   getAdminNewsComments,
   getAdminNewsPost,
   getAdminNewsTags,
+  moderateAdminNewsComment,
   updateAdminNewsPost,
+  updateAdminNewsPostCommentsMode,
   uploadAdminImage,
 } from '../../../src/services/api/adminApi'
 import { getMe } from '../../../src/services/api/authApi'
@@ -79,6 +81,7 @@ const form = ref({
   coverCaption: '',
   coverAlt: '',
   status: 'draft',
+  commentsMode: 'open' as 'open' | 'moderated' | 'disabled',
   featured: false,
   publishedAt: nowLocalInput(),
   categoryIds: [] as string[],
@@ -91,7 +94,11 @@ const wpAuthors = ref<WpAuthor[]>([])
 const me = ref<Account | null>(null)
 const tagDraft = ref('')
 const tagHits = ref<Array<{ name: string; postCount?: number }>>([])
-const comments = ref<CommentItem[]>([])
+const comments = ref<Array<CommentItem & { status?: 'approved' | 'pending' | 'rejected' }>>([])
+const commentFilter = ref<'all' | 'pending' | 'approved' | 'rejected'>('all')
+const commentCounts = ref({ all: 0, pending: 0, approved: 0, rejected: 0 })
+const savingCommentsMode = ref(false)
+const moderatingCommentId = ref('')
 const loading = ref(true)
 const saving = ref(false)
 const uploading = ref(false)
@@ -124,6 +131,7 @@ const formFingerprint = () =>
     coverCaption: form.value.coverCaption,
     coverAlt: form.value.coverAlt,
     status: form.value.status,
+    commentsMode: form.value.commentsMode,
     featured: form.value.featured,
     publishedAt: form.value.publishedAt,
     categoryIds: form.value.categoryIds,
@@ -319,16 +327,71 @@ const loadLookups = async (locale: 'es' | 'en') => {
   }
 }
 
+const filteredComments = computed(() => {
+  if (commentFilter.value === 'all') return comments.value
+  return comments.value.filter((item) => (item.status || 'approved') === commentFilter.value)
+})
+
 const loadComments = async () => {
   if (!props.postId) {
     comments.value = []
+    commentCounts.value = { all: 0, pending: 0, approved: 0, rejected: 0 }
     return
   }
   try {
     const payload = await withTimeout(getAdminNewsComments(props.postId, form.value.locale), 8000)
     comments.value = payload.items || []
+    if (payload.counts) {
+      commentCounts.value = payload.counts
+    } else {
+      commentCounts.value = {
+        all: comments.value.length,
+        pending: comments.value.filter((c) => c.status === 'pending').length,
+        approved: comments.value.filter((c) => !c.status || c.status === 'approved').length,
+        rejected: comments.value.filter((c) => c.status === 'rejected').length,
+      }
+    }
+    if (payload.commentsMode && ['open', 'moderated', 'disabled'].includes(payload.commentsMode)) {
+      form.value.commentsMode = payload.commentsMode
+    }
+    if (commentCounts.value.pending > 0 && commentFilter.value === 'all') {
+      commentFilter.value = 'pending'
+    }
   } catch {
     comments.value = []
+  }
+}
+
+const onCommentsModeChange = async () => {
+  if (!isEditing.value || !props.postId) return
+  savingCommentsMode.value = true
+  errorMessage.value = ''
+  try {
+    await updateAdminNewsPostCommentsMode(props.postId, form.value.commentsMode, form.value.locale)
+    successMessage.value =
+      form.value.commentsMode === 'disabled'
+        ? 'Comentarios ocultos en esta nota.'
+        : form.value.commentsMode === 'moderated'
+          ? 'Comentarios en moderación manual para esta nota.'
+          : 'Comentarios abiertos en esta nota.'
+    markClean()
+  } catch {
+    errorMessage.value = 'No se pudo actualizar el modo de comentarios.'
+  } finally {
+    savingCommentsMode.value = false
+  }
+}
+
+const setCommentStatus = async (id: string, status: 'approved' | 'rejected') => {
+  moderatingCommentId.value = id
+  errorMessage.value = ''
+  try {
+    await moderateAdminNewsComment(id, status, form.value.locale)
+    await loadComments()
+  } catch {
+    errorMessage.value = 'No se pudo actualizar el estado del comentario.'
+  } finally {
+    moderatingCommentId.value = ''
   }
 }
 
@@ -365,6 +428,10 @@ const load = async () => {
         coverCaption: post.coverCaption || '',
         coverAlt: post.coverAlt || '',
         status: post.status === 'scheduled' ? 'scheduled' : post.status === 'publish' ? 'publish' : 'draft',
+        commentsMode:
+          post.commentsMode === 'disabled' || post.commentsMode === 'moderated'
+            ? post.commentsMode
+            : 'open',
         featured: Boolean(post.featured),
         publishedAt: post.publishedAt ? toLocalInput(post.publishedAt) : nowLocalInput(),
         categoryIds: (post.categoryIds || []).map((id: string | number) => String(id)),
@@ -629,7 +696,7 @@ const removeAttachment = (url: string) => {
 const removeComment = async (id: string) => {
   try {
     await deleteAdminNewsComment(id, form.value.locale)
-    comments.value = comments.value.filter((item) => item.id !== id)
+    await loadComments()
   } catch {
     errorMessage.value = 'No se pudo borrar el comentario.'
   }
@@ -669,6 +736,7 @@ const save = async () => {
     coverCaption: form.value.coverCaption.trim(),
     coverAlt: form.value.coverAlt.trim() || form.value.title || '',
     status: form.value.status,
+    commentsMode: form.value.commentsMode,
     featured: Boolean(form.value.featured),
     publishedAt: form.value.publishedAt ? new Date(form.value.publishedAt).toISOString() : undefined,
     categoryIds: form.value.categoryIds || [],
@@ -940,18 +1008,114 @@ onUnmounted(() => {
           </label>
         </article>
 
-        <article v-if="isEditing" class="na-card">
-          <span class="kicker">Comentarios</span>
-          <p v-if="!comments.length" class="na-help">Todavía no hay comentarios de usuarios.</p>
-          <ul v-else class="na-comment-list">
-            <li v-for="item in comments" :key="item.id">
-              <div>
-                <b>{{ item.authorName }}</b>
-                <p>{{ item.body }}</p>
-              </div>
-              <button type="button" @click="removeComment(item.id)">Borrar</button>
-            </li>
-          </ul>
+        <article class="na-card">
+          <span class="kicker">Comentarios de esta nota</span>
+          <label class="na-field">
+            <span>Visibilidad y moderación</span>
+            <select
+              v-model="form.commentsMode"
+              :disabled="savingCommentsMode"
+              @change="onCommentsModeChange"
+            >
+              <option value="open">Abiertos (se publican al instante)</option>
+              <option value="moderated">Moderados (revisar manualmente aquí)</option>
+              <option value="disabled">Ocultos (no se muestran en la nota)</option>
+            </select>
+          </label>
+          <p class="na-help" style="margin-top: 4px">
+            <template v-if="form.commentsMode === 'disabled'">
+              La caja de comentarios está oculta en esta noticia y nadie puede comentar.
+            </template>
+            <template v-else-if="form.commentsMode === 'moderated'">
+              Los comentarios nuevos quedan pendientes y solo aparecen aquí para que los apruebes.
+            </template>
+            <template v-else>
+              Los usuarios pueden comentar y se publican al instante.
+            </template>
+          </p>
+
+          <template v-if="isEditing">
+            <div class="na-comment-tabs">
+              <button
+                type="button"
+                class="na-comment-tab"
+                :class="{ on: commentFilter === 'pending' }"
+                @click="commentFilter = 'pending'"
+              >
+                Pendientes ({{ commentCounts.pending }})
+              </button>
+              <button
+                type="button"
+                class="na-comment-tab"
+                :class="{ on: commentFilter === 'approved' }"
+                @click="commentFilter = 'approved'"
+              >
+                Aprobados ({{ commentCounts.approved }})
+              </button>
+              <button
+                type="button"
+                class="na-comment-tab"
+                :class="{ on: commentFilter === 'all' }"
+                @click="commentFilter = 'all'"
+              >
+                Todos ({{ commentCounts.all }})
+              </button>
+            </div>
+            <p v-if="!filteredComments.length" class="na-help">
+              {{
+                commentFilter === 'pending'
+                  ? 'No hay comentarios pendientes en esta nota.'
+                  : 'Todavía no hay comentarios en esta vista.'
+              }}
+            </p>
+            <ul v-else class="na-comment-list">
+              <li v-for="item in filteredComments" :key="item.id">
+                <div class="na-comment-body">
+                  <div class="na-comment-meta">
+                    <b>{{ item.authorName }}</b>
+                    <span class="na-comment-pill" :data-status="item.status || 'approved'">
+                      {{
+                        item.status === 'pending'
+                          ? 'Pendiente'
+                          : item.status === 'rejected'
+                            ? 'Rechazado'
+                            : 'Aprobado'
+                      }}
+                    </span>
+                  </div>
+                  <p>{{ item.body }}</p>
+                  <div class="na-comment-actions">
+                    <button
+                      v-if="item.status !== 'approved'"
+                      type="button"
+                      class="na-btn-mini ok"
+                      :disabled="moderatingCommentId === item.id"
+                      @click="setCommentStatus(item.id, 'approved')"
+                    >
+                      Aprobar
+                    </button>
+                    <button
+                      v-if="item.status !== 'rejected'"
+                      type="button"
+                      class="na-btn-mini warn"
+                      :disabled="moderatingCommentId === item.id"
+                      @click="setCommentStatus(item.id, 'rejected')"
+                    >
+                      Rechazar
+                    </button>
+                    <button
+                      type="button"
+                      class="na-btn-mini"
+                      :disabled="moderatingCommentId === item.id"
+                      @click="removeComment(item.id)"
+                    >
+                      Borrar
+                    </button>
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </template>
         </article>
 
         <div class="na-form-actions">

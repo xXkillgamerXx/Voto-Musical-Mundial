@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  copyAdminNewsAuthorToLocale,
+  createAdminNewsAuthor,
   deleteAdminNewsAuthor,
   getAdminNewsAuthors,
   getAdminUsers,
@@ -11,6 +13,24 @@ import {
 import { writeAuthorPreview } from '../lib/authorPreview'
 import { compressImageFile } from '../lib/compressImage'
 
+type AuthorSocials = {
+  x?: string
+  instagram?: string
+  tiktok?: string
+  youtube?: string
+  facebook?: string
+  linkedin?: string
+}
+
+const emptySocials = (): Required<AuthorSocials> => ({
+  x: '',
+  instagram: '',
+  tiktok: '',
+  youtube: '',
+  facebook: '',
+  linkedin: '',
+})
+
 type Author = {
   id: string
   name: string
@@ -19,6 +39,7 @@ type Author = {
   bio?: string
   photoUrl?: string
   website?: string
+  socials?: AuthorSocials
   postCount?: number
   href?: string
   linkedUserId?: string
@@ -41,7 +62,10 @@ const uploadingPhoto = ref(false)
 const errorMessage = ref('')
 const notice = ref('')
 const selected = ref<Author | null>(null)
-const form = ref({ name: '', bio: '', website: '', photoUrl: '', linkedUserId: '' })
+const creating = ref(false)
+const copyingLocale = ref(false)
+const copiedTargetLocale = ref<'es' | 'en' | null>(null)
+const form = ref({ name: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socials: emptySocials() })
 const linkedAccount = ref<Account | null>(null)
 const vmmModalOpen = ref(false)
 const userQuery = ref('')
@@ -102,7 +126,9 @@ const setLocale = (next: 'es' | 'en') => {
 
 const pick = (author: Author) => {
   selected.value = author
+  creating.value = false
   notice.value = ''
+  copiedTargetLocale.value = null
   closeVmmModal()
   form.value = {
     name: author.name || '',
@@ -110,6 +136,14 @@ const pick = (author: Author) => {
     website: author.website || '',
     photoUrl: author.photoUrl || '',
     linkedUserId: author.linkedUserId || '',
+    socials: {
+      x: author.socials?.x || '',
+      instagram: author.socials?.instagram || '',
+      tiktok: author.socials?.tiktok || '',
+      youtube: author.socials?.youtube || '',
+      facebook: author.socials?.facebook || '',
+      linkedin: author.socials?.linkedin || '',
+    },
   }
   linkedAccount.value = author.linkedUserId
     ? { id: author.linkedUserId, displayName: `Cuenta ${author.linkedUserId}` }
@@ -118,9 +152,93 @@ const pick = (author: Author) => {
 
 const closeEditor = () => {
   selected.value = null
+  creating.value = false
+  copiedTargetLocale.value = null
   closeVmmModal()
   closeTransfer()
   closeDelete()
+}
+
+const openCreate = () => {
+  selected.value = null
+  creating.value = true
+  copiedTargetLocale.value = null
+  notice.value = ''
+  errorMessage.value = ''
+  listNotice.value = ''
+  closeVmmModal()
+  closeTransfer()
+  closeDelete()
+  form.value = { name: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socials: emptySocials() }
+  linkedAccount.value = null
+}
+
+const createAuthor = async () => {
+  if (saving.value) return
+  const name = form.value.name.trim()
+  if (!name) {
+    errorMessage.value = 'Escribe el nombre público del autor.'
+    return
+  }
+  saving.value = true
+  errorMessage.value = ''
+  try {
+    const created = await createAdminNewsAuthor({
+      locale: locale.value,
+      name,
+      bio: form.value.bio,
+      website: form.value.website,
+      photoUrl: form.value.photoUrl,
+      socials: form.value.socials,
+      linkedUserId: form.value.linkedUserId || null,
+    })
+    creating.value = false
+    listNotice.value = `Autor "${name}" creado.`
+    await load()
+    const next = items.value.find((item) => item.id === String(created?.id))
+    if (next) pick(next)
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'No se pudo crear el autor.'
+  } finally {
+    saving.value = false
+  }
+}
+
+const copyToOtherLocale = async () => {
+  if (!selected.value || copyingLocale.value) return
+  const target: 'es' | 'en' = locale.value === 'es' ? 'en' : 'es'
+  copyingLocale.value = true
+  errorMessage.value = ''
+  notice.value = ''
+  copiedTargetLocale.value = null
+  try {
+    // Save current edits first so the other language gets the latest bio/photo/socials.
+    await updateAdminNewsAuthor(selected.value.id, {
+      locale: locale.value,
+      name: form.value.name,
+      bio: form.value.bio,
+      website: form.value.website,
+      photoUrl: form.value.photoUrl,
+      socials: form.value.socials,
+      linkedUserId: form.value.linkedUserId || null,
+    })
+    const result = await copyAdminNewsAuthorToLocale(selected.value.id, {
+      locale: locale.value,
+      targetLocale: target,
+    })
+    const label = target === 'en' ? 'English' : 'Español'
+    notice.value =
+      result?.action === 'updated'
+        ? `Autor sincronizado en la web de ${label}.`
+        : `Autor añadido a la web de ${label}.`
+    copiedTargetLocale.value = target
+    await load()
+  } catch (error) {
+    errorMessage.value =
+      error instanceof Error ? error.message : 'No se pudo añadir el autor al otro idioma.'
+  } finally {
+    copyingLocale.value = false
+  }
 }
 
 const openTransfer = () => {
@@ -282,6 +400,7 @@ const save = async () => {
       bio: form.value.bio,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
+      socials: form.value.socials,
       linkedUserId: form.value.linkedUserId || null,
     })
     notice.value = 'Autor actualizado.'
@@ -313,7 +432,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="na-authors" :class="{ 'has-editor': Boolean(selected) }">
+  <section class="na-authors" :class="{ 'has-editor': Boolean(selected) || creating }">
     <div class="na-authors-main">
       <div class="na-lang-tabs" role="tablist" aria-label="Idioma de autores">
         <button type="button" role="tab" :aria-selected="locale === 'es'" :class="{ on: locale === 'es' }" @click="setLocale('es')">
@@ -328,6 +447,7 @@ onUnmounted(() => {
       <div class="na-toolbar">
         <input v-model="q" class="na-search" type="search" placeholder="Buscar autor" @keydown.enter="load" />
         <button class="na-btn" type="button" @click="load">Buscar</button>
+        <button class="na-btn solid" type="button" @click="openCreate">Nuevo autor</button>
       </div>
       <p class="na-help">
         Autores de esta lengua.
@@ -409,6 +529,37 @@ onUnmounted(() => {
         </label>
       </div>
 
+      <div class="na-authors-section">
+        <div class="na-authors-section-head">
+          <strong>Redes sociales</strong>
+        </div>
+        <p class="na-help">Se muestran en el perfil del autor. Pega la URL completa (https://…).</p>
+        <label class="na-field">
+          <span>X (Twitter)</span>
+          <input v-model="form.socials.x" type="url" maxlength="300" placeholder="https://x.com/usuario" />
+        </label>
+        <label class="na-field">
+          <span>Instagram</span>
+          <input v-model="form.socials.instagram" type="url" maxlength="300" placeholder="https://instagram.com/usuario" />
+        </label>
+        <label class="na-field">
+          <span>TikTok</span>
+          <input v-model="form.socials.tiktok" type="url" maxlength="300" placeholder="https://tiktok.com/@usuario" />
+        </label>
+        <label class="na-field">
+          <span>YouTube</span>
+          <input v-model="form.socials.youtube" type="url" maxlength="300" placeholder="https://youtube.com/@canal" />
+        </label>
+        <label class="na-field">
+          <span>Facebook</span>
+          <input v-model="form.socials.facebook" type="url" maxlength="300" placeholder="https://facebook.com/pagina" />
+        </label>
+        <label class="na-field">
+          <span>LinkedIn</span>
+          <input v-model="form.socials.linkedin" type="url" maxlength="300" placeholder="https://linkedin.com/in/usuario" />
+        </label>
+      </div>
+
       <div class="na-authors-section na-authors-vmm">
         <div class="na-authors-section-head">
           <strong>Cuenta Music Mundial</strong>
@@ -446,6 +597,39 @@ onUnmounted(() => {
 
       <div class="na-authors-section">
         <div class="na-authors-section-head">
+          <strong>Web en {{ locale === 'es' ? 'English' : 'Español' }}</strong>
+        </div>
+        <p class="na-help">
+          Este autor está en {{ locale === 'es' ? 'Español' : 'English' }}. Añádelo o sincroniza su foto, bio, redes y cuenta VMM en la web de {{ locale === 'es' ? 'English' : 'Español' }} con un clic.
+        </p>
+        <div class="na-author-photo-actions">
+          <button
+            class="na-btn solid"
+            type="button"
+            :disabled="copyingLocale || saving"
+            @click="copyToOtherLocale"
+          >
+            {{
+              copyingLocale
+                ? 'Copiando…'
+                : locale === 'es'
+                  ? 'Añadir a la web de English'
+                  : 'Añadir a la web de Español'
+            }}
+          </button>
+          <button
+            v-if="copiedTargetLocale"
+            class="na-btn"
+            type="button"
+            @click="setLocale(copiedTargetLocale)"
+          >
+            Ir a {{ copiedTargetLocale === 'en' ? 'English' : 'Español' }}
+          </button>
+        </div>
+      </div>
+
+      <div class="na-authors-section">
+        <div class="na-authors-section-head">
           <strong>Noticias de este autor</strong>
           <span class="na-chip">{{ Number(selected.postCount || 0).toLocaleString('es') }} notas</span>
         </div>
@@ -477,6 +661,111 @@ onUnmounted(() => {
         <a v-if="selected.href" class="na-btn" :href="selected.href" target="_blank" rel="noopener">Ver perfil</a>
       </div>
       <p v-if="notice" class="na-count">{{ notice }}</p>
+      <p v-if="errorMessage" class="na-error">{{ errorMessage }}</p>
+    </form>
+
+    <form v-else-if="creating" class="na-card na-form na-authors-editor" @submit.prevent="createAuthor">
+      <div class="na-authors-editor-top">
+        <div class="na-authors-editor-id">
+          <b>Nuevo autor</b>
+          <small>Se crea en {{ locale === 'en' ? 'English' : 'Español' }}</small>
+        </div>
+        <button class="na-btn na-authors-close" type="button" @click="closeEditor">Cancelar</button>
+      </div>
+
+      <div class="na-authors-section">
+        <div class="na-author-photo-box">
+          <img v-if="form.photoUrl" :src="form.photoUrl" :alt="form.name || 'Foto'" />
+          <span v-else class="ph">{{ (form.name || 'A').slice(0, 1) }}</span>
+          <div class="na-author-photo-copy">
+            <strong>Foto del autor</strong>
+            <span>Se muestra en el perfil y en las noticias.</span>
+            <div class="na-author-photo-actions">
+              <button class="na-btn solid" type="button" :disabled="uploadingPhoto" @click="photoInput?.click()">
+                {{ uploadingPhoto ? 'Subiendo…' : form.photoUrl ? 'Cambiar' : 'Elegir foto' }}
+              </button>
+              <button v-if="form.photoUrl" class="na-btn" type="button" @click="form.photoUrl = ''">Quitar</button>
+            </div>
+          </div>
+          <input
+            ref="photoInput"
+            class="na-hidden-file"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            @change="onPhotoPick"
+          />
+        </div>
+
+        <label class="na-field">
+          <span>Nombre público</span>
+          <input v-model="form.name" type="text" maxlength="250" required />
+        </label>
+        <label class="na-field">
+          <span>Bio</span>
+          <textarea v-model="form.bio" rows="5" maxlength="2000"></textarea>
+        </label>
+        <label class="na-field">
+          <span>Web</span>
+          <input v-model="form.website" type="url" maxlength="300" placeholder="https://" />
+        </label>
+      </div>
+
+      <div class="na-authors-section">
+        <div class="na-authors-section-head">
+          <strong>Redes sociales (opcional)</strong>
+        </div>
+        <label class="na-field">
+          <span>X (Twitter)</span>
+          <input v-model="form.socials.x" type="url" maxlength="300" placeholder="https://x.com/usuario" />
+        </label>
+        <label class="na-field">
+          <span>Instagram</span>
+          <input v-model="form.socials.instagram" type="url" maxlength="300" placeholder="https://instagram.com/usuario" />
+        </label>
+        <label class="na-field">
+          <span>TikTok</span>
+          <input v-model="form.socials.tiktok" type="url" maxlength="300" placeholder="https://tiktok.com/@usuario" />
+        </label>
+        <label class="na-field">
+          <span>YouTube</span>
+          <input v-model="form.socials.youtube" type="url" maxlength="300" placeholder="https://youtube.com/@canal" />
+        </label>
+        <label class="na-field">
+          <span>Facebook</span>
+          <input v-model="form.socials.facebook" type="url" maxlength="300" placeholder="https://facebook.com/pagina" />
+        </label>
+        <label class="na-field">
+          <span>LinkedIn</span>
+          <input v-model="form.socials.linkedin" type="url" maxlength="300" placeholder="https://linkedin.com/in/usuario" />
+        </label>
+      </div>
+
+      <div class="na-authors-section na-authors-vmm">
+        <div class="na-authors-section-head">
+          <strong>Cuenta Music Mundial (opcional)</strong>
+          <span class="na-chip" :class="{ on: Boolean(form.linkedUserId) }">
+            {{ form.linkedUserId ? 'Vinculada' : 'Sin vínculo' }}
+          </span>
+        </div>
+        <div v-if="form.linkedUserId" class="na-author-chip na-vmm-linked">
+          <img v-if="linkedAccount?.photoUrl" :src="linkedAccount.photoUrl" alt="" />
+          <span v-else class="ph">V</span>
+          <div>
+            <b>{{ accountLabel(linkedAccount) }}</b>
+            <small>{{ linkedAccount?.email || `ID ${form.linkedUserId}` }}</small>
+          </div>
+        </div>
+        <div class="na-author-photo-actions na-authors-vmm-actions">
+          <button class="na-btn solid" type="button" @click="openVmmModal">
+            {{ form.linkedUserId ? 'Cambiar cuenta' : 'Vincular cuenta' }}
+          </button>
+          <button v-if="form.linkedUserId" class="na-btn" type="button" @click="unlinkAccount">Quitar vínculo</button>
+        </div>
+      </div>
+
+      <div class="na-authors-footer">
+        <button class="na-btn solid" type="submit" :disabled="saving">{{ saving ? 'Creando…' : 'Crear autor' }}</button>
+      </div>
       <p v-if="errorMessage" class="na-error">{{ errorMessage }}</p>
     </form>
 

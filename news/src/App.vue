@@ -33,7 +33,8 @@ import {
 } from './lib/news'
 import { ensureLocalePath, localeFromPath, swapLocalePath, voteHref, withLocale, withPageCacheBuster, type SiteLocale } from './lib/locale'
 import { trackCurrentPage } from './lib/analytics'
-import { reportMissionPageVisit } from './lib/missionVisit'
+import { reportMissionPageVisit, showMissionNotice } from './lib/missionVisit'
+import { getStoredPushToken, isPushSupported, requestAndRegisterPushToken } from '../../src/services/firebasePush'
 import { applyHomeSeo, applyPrivateSeo } from './lib/seo'
 import { newsRouteState } from './lib/route-state'
 import { getTheme, toggleTheme as flipTheme, type SiteTheme } from './lib/theme'
@@ -50,6 +51,10 @@ import { storyTags, type Story } from './data/home'
 
 const menuOpen = ref(false)
 const noticesOpen = ref(false)
+const pushSupported = ref(false)
+const pushEnabled = ref(false)
+const pushBusy = ref(false)
+const pushFeedback = ref('')
 const searchOpen = ref(false)
 const searchQuery = ref('')
 const searchHits = ref<NewsCard[]>([])
@@ -519,12 +524,76 @@ async function loadInbox() {
   }
 }
 
+async function syncPushState() {
+  try {
+    pushSupported.value = await isPushSupported()
+    pushEnabled.value =
+      typeof Notification !== 'undefined' &&
+      Notification.permission === 'granted' &&
+      Boolean(getStoredPushToken())
+  } catch {
+    pushSupported.value = false
+  }
+}
+
+async function enableNewsPush() {
+  if (pushBusy.value || !isSignedIn.value) return
+  pushBusy.value = true
+  pushFeedback.value = ''
+  try {
+    const result = await requestAndRegisterPushToken()
+    if (result?.ok) {
+      pushEnabled.value = true
+      const updates = Array.isArray(result.missionUpdates) ? result.missionUpdates : []
+      const hit = updates.find((u: { awarded?: boolean }) => u?.awarded) || updates[0]
+      showMissionNotice(
+        hit || {
+          awarded: true,
+          progress: 1,
+          target: 1,
+          rewardPoints: Number(result.pointsAwarded || 0),
+        },
+        { kind: 'notifications', force: true },
+      )
+      pushFeedback.value =
+        siteLocale.value === 'en'
+          ? Number(result.pointsAwarded || 0) > 0
+            ? `Notifications enabled! +${result.pointsAwarded} pts`
+            : 'Notifications enabled!'
+          : Number(result.pointsAwarded || 0) > 0
+            ? `¡Notificaciones activadas! +${result.pointsAwarded} pts`
+            : '¡Notificaciones activadas!'
+      void getMe().catch(() => null)
+    } else if (result?.permission === 'denied') {
+      pushFeedback.value =
+        siteLocale.value === 'en'
+          ? 'Notifications are blocked in your browser settings.'
+          : 'Las notificaciones están bloqueadas en tu navegador.'
+    } else {
+      pushFeedback.value =
+        siteLocale.value === 'en'
+          ? 'Could not enable notifications right now.'
+          : 'No se pudieron activar las notificaciones ahora.'
+    }
+  } catch {
+    pushFeedback.value =
+      siteLocale.value === 'en'
+        ? 'Could not enable notifications right now.'
+        : 'No se pudieron activar las notificaciones ahora.'
+  } finally {
+    pushBusy.value = false
+  }
+}
+
 function toggleNotices() {
   noticesOpen.value = !noticesOpen.value
   accountOpen.value = false
   searchOpen.value = false
   closeMenu()
-  if (noticesOpen.value) loadInbox()
+  if (noticesOpen.value) {
+    loadInbox()
+    void syncPushState()
+  }
 }
 
 async function runSearch(query: string) {
@@ -850,7 +919,7 @@ onUnmounted(() => {
             </a>
           </div>
         </div>
-        <div v-if="isSignedIn && notices.length" class="icon-pop notices-slot">
+        <div v-if="isSignedIn" class="icon-pop notices-slot">
           <button
             class="round"
             type="button"
@@ -869,6 +938,28 @@ onUnmounted(() => {
               <strong>{{ txt('notices') }}</strong>
               <a :href="voteHref('/vote/notificaciones', siteLocale)" @click="noticesOpen = false">{{ txt('seeMore') }}</a>
             </div>
+            <div v-if="pushSupported && !pushEnabled" class="notice-push-cta">
+              <p>
+                {{
+                  siteLocale === 'en'
+                    ? 'Enable alerts for breaking news & earn Vote points.'
+                    : 'Activa alertas de noticias y gana puntos para votar.'
+                }}
+              </p>
+              <button type="button" :disabled="pushBusy" @click="enableNewsPush">
+                {{
+                  pushBusy
+                    ? siteLocale === 'en'
+                      ? 'Enabling…'
+                      : 'Activando…'
+                    : siteLocale === 'en'
+                      ? 'Enable notifications'
+                      : 'Activar notificaciones'
+                }}
+              </button>
+              <small v-if="pushFeedback">{{ pushFeedback }}</small>
+            </div>
+            <p v-else-if="pushFeedback" class="notice-push-ok">{{ pushFeedback }}</p>
             <a
               v-for="item in notices.slice(0, 4)"
               :key="item.id"
@@ -881,6 +972,9 @@ onUnmounted(() => {
                 <time>{{ noticeTime(item) }}</time>
               </div>
             </a>
+            <p v-if="!notices.length" class="notice-empty">
+              {{ siteLocale === 'en' ? 'No notifications yet.' : 'Todavía no tienes notificaciones.' }}
+            </p>
           </div>
         </div>
         <div v-if="!isSignedIn" class="auth-links">
@@ -906,6 +1000,13 @@ onUnmounted(() => {
           </button>
           <div v-if="accountOpen" class="pop-panel account-pop">
             <p class="account-name">{{ userLabel }}</p>
+            <a
+              class="account-points-link"
+              :href="voteHref(siteLocale === 'en' ? '/vote/missions' : '/vote/misiones', siteLocale)"
+              @click="accountOpen = false"
+            >
+              ◆ {{ Number(authUser?.points || 0).toLocaleString() }} pts · {{ siteLocale === 'en' ? 'Missions' : 'Misiones' }}
+            </a>
             <a :href="profileHref()" @click="accountOpen = false">{{ txt('navProfile') }}</a>
             <a :href="profileEditHref()" @click="accountOpen = false">{{ txt('navSettings') }}</a>
             <a v-if="isNewsStaff" :href="adminHref()" @click="accountOpen = false">{{ txt('navAdmin') }}</a>
@@ -1038,7 +1139,7 @@ onUnmounted(() => {
         <section class="home-latest rise">
           <div class="home-latest-head">
             <h2>{{ txt('latestNews') }}</h2>
-            <a :href="loc('/')">{{ txt('seeAllArrow') }}</a>
+            <a :href="categoryHref(siteLocale, 'noticias')">{{ txt('seeAllArrow') }}</a>
           </div>
           <div class="home-cards">
             <a v-for="card in homeCards" :key="card.title" class="mini-card" :href="postHref(card)">

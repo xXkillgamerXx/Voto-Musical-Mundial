@@ -108,44 +108,80 @@ const themeColors = (): ThemeColors => {
   }
 }
 
-const noticeCopy = (update: VisitUpdate) => {
+const noticeCopy = (update: VisitUpdate, kind: 'visit' | 'comment' | 'notifications' = 'visit') => {
   const spanish = isSpanish()
   const progress = Math.max(0, Number(update.progress || 0))
   const target = Math.max(1, Number(update.target || 1))
   const done = Boolean(update.awarded) || progress >= target
   const points = Math.max(0, Number(update.rewardPoints || 0))
+  if (kind === 'notifications') {
+    return spanish
+      ? {
+          title: '¡Notificaciones activadas!',
+          text: points > 0 ? `Sumaste +${points} puntos para votar en Music Mundial.` : 'Ya recibirás alertas de noticias y votaciones.',
+        }
+      : {
+          title: 'Notifications enabled!',
+          text: points > 0 ? `You earned +${points} points to vote on Music Mundial.` : 'You will now receive news & voting alerts.',
+        }
+  }
+  if (kind === 'comment') {
+    if (done) {
+      return spanish
+        ? {
+            title: 'Misión de comentarios completada',
+            text: points > 0 ? `¡Genial! Sumaste +${points} puntos por comentar.` : 'Completaste la misión de comentarios.',
+          }
+        : {
+            title: 'Comment mission completed',
+            text: points > 0 ? `Awesome! You earned +${points} points for commenting.` : 'You completed the comment mission.',
+          }
+    }
+    return spanish
+      ? { title: 'Misión de comentarios', text: `Llevas ${progress} de ${target} comentarios.` }
+      : { title: 'Comment mission', text: `${progress} of ${target} comments so far.` }
+  }
   if (done) {
     return spanish
       ? {
           title: 'Misión completada',
-          text: points > 0 ? `Esta nota ya cuenta. Sumaste ${points} puntos.` : 'Esta nota ya cuenta para tu misión.',
+          text: points > 0 ? `Esta nota ya cuenta. Sumaste +${points} puntos.` : 'Esta nota ya cuenta para tu misión.',
         }
       : {
           title: 'Mission completed',
-          text: points > 0 ? `This page counted. You earned ${points} points.` : 'This page counted toward your mission.',
+          text: points > 0 ? `This page counted. You earned +${points} points.` : 'This page counted toward your mission.',
         }
   }
   return spanish
-    ? { title: 'Misión en progreso', text: `Llevas ${progress} de ${target} páginas.` }
-    : { title: 'Mission progress', text: `${progress} of ${target} pages so far.` }
+    ? { title: 'Misión en progreso', text: `Llevas ${progress} de ${target} notas.` }
+    : { title: 'Mission progress', text: `${progress} of ${target} articles so far.` }
 }
 
-/** One card per page. The early script and the SPA share this lock. */
-export const showMissionNotice = (update: VisitUpdate) => {
+/** One card per page (or forced for comments/notifications). */
+export const showMissionNotice = (
+  update: VisitUpdate,
+  options?: { kind?: 'visit' | 'comment' | 'notifications'; force?: boolean },
+) => {
+  const kind = options?.kind || 'visit'
   const progress = Number(update.progress || 0)
   const target = Math.max(1, Number(update.target || 1))
-  if (!update.awarded && !update.isNewPage) return
+  if (!options?.force && !update.awarded && !update.isNewPage) return
 
   const pageKey = `${window.location.pathname}`
-  const lock = `vmm_mission_notice:${pageKey}`
-  try {
-    if (window.sessionStorage.getItem(lock)) return
-    window.sessionStorage.setItem(lock, '1')
-  } catch {
-    if (document.getElementById('vmm-mission-notice')) return
+  const lock = `vmm_mission_notice:${kind}:${pageKey}`
+  if (!options?.force) {
+    try {
+      if (window.sessionStorage.getItem(lock)) return
+      window.sessionStorage.setItem(lock, '1')
+    } catch {
+      if (document.getElementById('vmm-mission-notice')) return
+    }
+  } else {
+    document.getElementById('vmm-mission-notice')?.remove()
   }
 
-  const copy = noticeCopy(update)
+  const copy = noticeCopy(update, kind)
+  const spanish = isSpanish()
   const done = Boolean(update.awarded) || progress >= target
   const theme = themeColors()
   const accent = done ? '#16a34a' : theme.blue
@@ -214,7 +250,11 @@ export const showMissionNotice = (update: VisitUpdate) => {
   const detail = document.createElement('p')
   detail.textContent = copy.text
   detail.style.cssText = `margin:4px 0 0;font-size:14px;font-weight:600;line-height:1.35;color:${theme.sub}`
-  body.append(heading, detail)
+  const cta = document.createElement('a')
+  cta.href = spanish ? '/vote/misiones' : '/vote/missions'
+  cta.textContent = spanish ? 'Ver misiones y puntos →' : 'View missions & points →'
+  cta.style.cssText = `display:inline-block;margin-top:8px;font-size:13px;font-weight:800;color:${accent};text-decoration:none`
+  body.append(heading, detail, cta)
 
   const close = document.createElement('button')
   close.type = 'button'

@@ -58,6 +58,11 @@ export class PreviewEmailDto {
   message?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(100000)
+  html?: string;
+
+  @IsOptional()
   @IsIn(['test', 'broadcast', 'verification', 'poll'])
   mode?: 'test' | 'broadcast' | 'verification' | 'poll';
 

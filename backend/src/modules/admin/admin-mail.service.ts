@@ -217,6 +217,7 @@ export class AdminMailService {
   preview(input: {
     subject?: string;
     message?: string;
+    html?: string | null;
     mode?: 'test' | 'broadcast' | 'verification' | 'poll';
     locale?: string | null;
     name?: string;
@@ -228,6 +229,29 @@ export class AdminMailService {
     subtitle?: string | null;
     vars?: Record<string, string | null | undefined>;
   }) {
+    const customHtml = String(input.html || '').trim();
+    if (customHtml && input.mode !== 'verification') {
+      const vars = {
+        name: input.name || input.vars?.name || (input.locale === 'en' ? 'User' : 'Usuario'),
+        pollTitle: input.vars?.pollTitle || '',
+        ...(input.vars || {}),
+      };
+      const interpolate = (tpl: string) =>
+        tpl.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) =>
+          String((vars as Record<string, unknown>)[key] ?? ''),
+        );
+      const renderedHtml = interpolate(customHtml);
+      const renderedSubject = interpolate(String(input.subject || 'Music Mundial').trim() || 'Music Mundial');
+      return {
+        subject: renderedSubject,
+        html: this.htmlForPreview(renderedHtml),
+        text: renderedHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+        mode: input.mode === 'poll' ? ('poll' as const) : ('broadcast' as const),
+        locale: input.locale === 'en' ? 'en' : 'es',
+        ctaUrl: input.ctaUrl || undefined,
+      };
+    }
+
     if (input.mode === 'verification') {
       const built = buildEmailVerificationEmail({
         name: String(input.name || 'Usuario').trim() || 'Usuario',
@@ -386,6 +410,9 @@ export class AdminMailService {
     message?: string;
     subjectEn?: string;
     messageEn?: string;
+    html?: string | null;
+    htmlEn?: string | null;
+    identity?: 'vote' | 'info';
     userIds?: string[];
     sendToAll?: boolean;
     ctaUrl?: string | null;
@@ -408,9 +435,12 @@ export class AdminMailService {
     const message = String(payload.message || '').trim();
     const subjectEn = String(payload.subjectEn || '').trim() || subject;
     const messageEn = String(payload.messageEn || '').trim() || message;
+    const html = String(payload.html || '').trim() || null;
+    const htmlEn = String(payload.htmlEn || '').trim() || html;
+    const identity = payload.identity === 'info' ? 'info' : 'vote';
 
-    if (!subject || !message) {
-      throw new BadRequestException('Asunto y mensaje en español son obligatorios.');
+    if (!subject || (!message && !html)) {
+      throw new BadRequestException('Asunto y mensaje (o HTML) en español son obligatorios.');
     }
 
     const recipients = await this.collectRecipients(payload);
@@ -452,6 +482,9 @@ export class AdminMailService {
       message,
       subjectEn,
       messageEn,
+      html,
+      htmlEn,
+      identity,
       ctaUrl,
       ctaLabel,
       ctaLabelEn,
@@ -485,6 +518,9 @@ export class AdminMailService {
       message: string;
       subjectEn: string;
       messageEn: string;
+      html?: string | null;
+      htmlEn?: string | null;
+      identity?: 'vote' | 'info';
       ctaUrl?: string | null;
       ctaLabel?: string | null;
       ctaLabelEn?: string | null;
@@ -511,6 +547,8 @@ export class AdminMailService {
             to: recipient.email,
             subject: isEn ? payload.subjectEn : payload.subject,
             message: isEn ? payload.messageEn : payload.message,
+            html: isEn ? payload.htmlEn || payload.html : payload.html,
+            identity: payload.identity || 'vote',
             mode: payload.template === 'poll' ? 'poll' : 'broadcast',
             locale: recipient.locale,
             ctaUrl: payload.ctaUrl,

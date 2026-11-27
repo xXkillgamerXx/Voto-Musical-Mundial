@@ -741,11 +741,42 @@ const loadCountry = async (code: string) => {
   }
 }
 
+const CHART_SEO_TITLES: Record<string, string> = {
+  radio: 'US Radio Airplay Chart – Most Played Songs This Week',
+  spotify: 'Spotify Global Daily Chart – Most Streamed Songs Today',
+  listeners: 'Spotify Monthly Listeners Chart – Top Artists Right Now',
+  youtube: 'YouTube Most Viewed Videos – Last 24 Hours',
+  trending: 'YouTube Trending Worldwide – Top Videos Right Now',
+  countries: 'YouTube No. 1 Videos by Country – Top Song Per Country',
+}
+
+const syncChartSeo = () => {
+  const board = boards.value.find((item) => item.id === activeBoard.value) || boards.value[0]
+  const seoTitle =
+    CHART_SEO_TITLES[activeBoard.value] ||
+    (board ? `${board.title} — Music Mundial` : `${t(loc.value, 'navCharts')} — Music Mundial`)
+  const slug = chartBoardSlug(activeBoard.value)
+  applyNewsSeo({
+    type: 'website',
+    locale: loc.value,
+    title: seoTitle,
+    exactTitle: Boolean(CHART_SEO_TITLES[activeBoard.value]),
+    shareTitle: seoTitle,
+    description: board?.description || t(loc.value, 'chartsBlurb'),
+    path: chartsPath(activeBoard.value),
+    image: coverOf(data.value?.daily?.tracks?.[0]) || '/images/portada-1600x900.jpg',
+    imageAlt: seoTitle,
+    hreflangEn: `/charts/${slug}/`,
+    hreflangEs: `/es/charts/${slug}/`,
+  })
+}
+
 const selectBoard = (id: string) => {
   activeBoard.value = normalizeBoard(id)
   countryOpen.value = false
   resetVisible()
   syncUrl('push')
+  syncChartSeo()
 }
 
 const selectCountry = async (code: string) => {
@@ -815,25 +846,7 @@ onMounted(async () => {
     await loadCountry(countryCode.value)
     syncUrl('replace')
     void enrichMissingCovers()
-    const board = boards.value.find((item) => item.id === activeBoard.value) || boards.value[0]
-    const radioShare = t(loc.value, 'chartsRadioShareTitle')
-    applyNewsSeo({
-      type: 'website',
-      locale: loc.value,
-      title:
-        activeBoard.value === 'radio'
-          ? radioShare
-          : board
-            ? `${board.title} — Music Mundial`
-            : `${t(loc.value, 'navCharts')} — Music Mundial`,
-      shareTitle: activeBoard.value === 'radio' ? radioShare : undefined,
-      description: board?.description || t(loc.value, 'chartsBlurb'),
-      path: chartsPath(activeBoard.value),
-      image: coverOf(data.value?.daily?.tracks?.[0]) || '/images/portada-1600x900.jpg',
-      imageAlt: activeBoard.value === 'radio' ? radioShare : 'Music Mundial Charts',
-      hreflangEn: `/charts/${chartBoardSlug(activeBoard.value)}/`,
-      hreflangEs: `/es/charts/${chartBoardSlug(activeBoard.value)}/`,
-    })
+    syncChartSeo()
   } catch {
     error.value = t(loc.value, 'chartsMissing')
   } finally {
@@ -842,6 +855,7 @@ onMounted(async () => {
   onHashChange = () => {
     readUrlState()
     syncUrl('replace')
+    syncChartSeo()
     void loadCountry(countryCode.value)
   }
   window.addEventListener('hashchange', onHashChange)

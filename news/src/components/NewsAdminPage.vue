@@ -480,6 +480,10 @@ onUnmounted(() => {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3L12 3zm0 5v5m0 3h.01" /></svg>
             Reportes
           </a>
+          <a href="/vote/admin/correo" @click="closeNav">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6" /></svg>
+            Correos (HTML)
+          </a>
         </template>
       </nav>
       <div class="na-user">

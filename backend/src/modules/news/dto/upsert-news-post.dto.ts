@@ -46,6 +46,10 @@ export class UpsertNewsPostDto {
   status?: 'draft' | 'publish' | 'scheduled' | 'trash';
 
   @IsOptional()
+  @IsIn(['open', 'moderated', 'disabled'])
+  commentsMode?: 'open' | 'moderated' | 'disabled';
+
+  @IsOptional()
   @Type(() => Boolean)
   @IsBoolean()
   featured?: boolean;

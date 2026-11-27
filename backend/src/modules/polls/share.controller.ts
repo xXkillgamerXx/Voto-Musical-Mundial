@@ -1,9 +1,9 @@
-import { Controller, Get, Header, Param, Query, Res } from '@nestjs/common';
+import { Controller, Get, Header, Param, Query, Req, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { PollsService } from './polls.service';
 
-const DEFAULT_OG_IMAGE = 'https://vote.musicmundial.com/web-app-manifest-512x512.png';
+const DEFAULT_OG_IMAGE = 'https://www.musicmundial.com/vote/web-app-manifest-512x512.png';
 const TWITTER_SITE = '@MusicMundial';
 const DEFAULT_DESCRIPTION =
   'Vota por tus artistas favoritos, sigue rondas en vivo y descubre rankings globales de fandoms.';
@@ -43,18 +43,29 @@ export class ShareController {
     private readonly config: ConfigService,
   ) {}
 
-  private siteOrigin() {
+  private resolveSite(req?: Request): { origin: string; basePath: string } {
+    const host = String(req?.headers?.host || '').split(':')[0].toLowerCase().trim();
+    if (host === 'vote.musicmundial.com') {
+      return { origin: 'https://vote.musicmundial.com', basePath: '' };
+    }
+    if (host === 'www.musicmundial.com' || host === 'musicmundial.com') {
+      return { origin: 'https://www.musicmundial.com', basePath: '/vote' };
+    }
     const raw =
+      this.config.get<string>('NEWS_PUBLIC_ORIGIN') ||
       this.config.get<string>('PUBLIC_WEB_ORIGIN') ||
       this.config.get<string>('APP_PUBLIC_ORIGIN') ||
-      'https://vote.musicmundial.com';
-    return raw.split(',')[0].trim().replace(/\/$/, '') || 'https://vote.musicmundial.com';
+      'https://www.musicmundial.com';
+    const origin = raw.split(',')[0].trim().replace(/\/$/, '') || 'https://www.musicmundial.com';
+    const basePath = /vote\.musicmundial\.com$/i.test(origin) ? '' : '/vote';
+    return { origin, basePath };
   }
 
   private absoluteUrl(value: string, origin: string) {
     const raw = String(value || '').trim();
     if (!raw) return '';
-    if (/^https?:\/\//i.test(raw)) return raw;
+    if (/^http:\/\//i.test(raw)) return raw.replace(/^http:\/\//i, 'https://');
+    if (/^https:\/\//i.test(raw)) return raw;
     if (raw.startsWith('//')) return `https:${raw}`;
     return `${origin}${raw.startsWith('/') ? '' : '/'}${raw}`;
   }
@@ -112,15 +123,15 @@ export class ShareController {
     return 'es';
   }
 
-  private resolveCanonicalPath(poll: Record<string, any>, year: string, locale: 'es' | 'en') {
+  private resolveCanonicalPath(poll: Record<string, any>, year: string, locale: 'es' | 'en', basePath: string) {
     const config = asRecord(poll.config);
     const slugEs = String(poll.slug || '').trim();
     const slugEn = String(config.slugEn || slugEs).trim();
     const pollYear = String(config.year || year || new Date().getFullYear());
     if (locale === 'en') {
-      return `/poll/${pollYear}/${encodeURIComponent(slugEn || slugEs)}`;
+      return `${basePath}/poll/${pollYear}/${encodeURIComponent(slugEn || slugEs)}`;
     }
-    return `/votacion/${pollYear}/${encodeURIComponent(slugEs || slugEn)}`;
+    return `${basePath}/votacion/${pollYear}/${encodeURIComponent(slugEs || slugEn)}`;
   }
 
   private resolveTitle(poll: Record<string, any> | null, locale: 'es' | 'en') {
@@ -147,9 +158,10 @@ export class ShareController {
     @Param('year') year: string,
     @Param('slug') slug: string,
     @Query('lang') lang: string | undefined,
+    @Req() req: Request,
     @Res() res: Response,
   ) {
-    const origin = this.siteOrigin();
+    const { origin, basePath } = this.resolveSite(req);
     let poll: Record<string, any> | null = null;
 
     try {
@@ -168,8 +180,8 @@ export class ShareController {
     const imageType = this.imageMimeType(imageRaw);
     const isDefaultImage = imageRaw === DEFAULT_OG_IMAGE;
     const path = poll
-      ? this.resolveCanonicalPath(poll, year, locale)
-      : `/${locale === 'en' ? 'poll' : 'votacion'}/${encodeURIComponent(year)}/${encodeURIComponent(slug)}`;
+      ? this.resolveCanonicalPath(poll, year, locale, basePath)
+      : `${basePath}/${locale === 'en' ? 'poll' : 'votacion'}/${encodeURIComponent(year)}/${encodeURIComponent(slug)}`;
     const url = escapeHtml(`${origin}${path}`);
     const ogLocale = locale === 'en' ? 'en_US' : 'es_ES';
     const ogLocaleAlt = locale === 'en' ? 'es_ES' : 'en_US';

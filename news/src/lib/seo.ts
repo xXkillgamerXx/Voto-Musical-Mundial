@@ -144,6 +144,8 @@ export type NewsSeoInput = {
   hreflangEs?: string | null
   videos?: string[]
   imageCaption?: string
+  exactTitle?: boolean
+  authorSameAs?: string[]
 }
 
 export const applyNewsSeo = (input: NewsSeoInput) => {
@@ -172,7 +174,7 @@ export const applyNewsSeo = (input: NewsSeoInput) => {
       .replace(/\s+Music Mundial\s*$/i, '')
       .trim() || title
   // Browser tab keeps brand; share cards use article title only (description already carries the dek).
-  const tabTitle = cleanTitle.includes('Music Mundial') ? cleanTitle : `${cleanTitle} — ${SITE_NAME}`
+  const tabTitle = input.exactTitle || cleanTitle.includes('Music Mundial') ? cleanTitle : `${cleanTitle} — ${SITE_NAME}`
   const shareOverride = cleanText(input.shareTitle || '')
   const shareTitle = shareOverride || (type === 'article' ? cleanTitle : tabTitle)
   document.title = tabTitle
@@ -249,6 +251,7 @@ export const applyNewsSeo = (input: NewsSeoInput) => {
             name: clip(input.author || input.title, 200),
             description: clip(input.description || description, SCHEMA_DESC_MAX),
             image,
+            sameAs: input.authorSameAs,
           })
         : null,
   )

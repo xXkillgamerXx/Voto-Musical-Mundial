@@ -311,10 +311,14 @@ export const getAdminNewsAuthors = (locale = 'es', q = '') => {
   if (q) params.set('q', q)
   return adminRequest(`/news/authors?${params.toString()}`)
 }
+export const createAdminNewsAuthor = (body) =>
+  adminRequest('/news/authors', { method: 'POST', body })
 export const updateAdminNewsAuthor = (id, body) =>
   adminRequest(`/news/authors/${encodeURIComponent(id)}`, { method: 'PATCH', body })
 export const transferAdminNewsAuthorPosts = (id, body) =>
   adminRequest(`/news/authors/${encodeURIComponent(id)}/transfer-posts`, { method: 'POST', body })
+export const copyAdminNewsAuthorToLocale = (id, body) =>
+  adminRequest(`/news/authors/${encodeURIComponent(id)}/copy-to-locale`, { method: 'POST', body })
 export const deleteAdminNewsAuthor = (id, locale = 'es') =>
   adminRequest(`/news/authors/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`, { method: 'DELETE' })
 export const getAdminNewsTagProfile = (id, locale = 'es') =>
@@ -326,8 +330,21 @@ export const getAdminNewsTags = (locale = 'es', q = '') => {
   if (q) params.set('q', q)
   return adminRequest(`/news/tags?${params.toString()}`)
 }
-export const getAdminNewsComments = (id, locale = 'es') =>
-  adminRequest(`/news/posts/${encodeURIComponent(id)}/comments?locale=${encodeURIComponent(locale)}`)
+export const getAdminNewsComments = (id, locale = 'es', status = 'all') => {
+  const params = new URLSearchParams({ locale })
+  if (status && status !== 'all') params.set('status', status)
+  return adminRequest(`/news/posts/${encodeURIComponent(id)}/comments?${params.toString()}`)
+}
+export const updateAdminNewsPostCommentsMode = (id, commentsMode, locale = 'es') =>
+  adminRequest(`/news/posts/${encodeURIComponent(id)}/comments-mode`, {
+    method: 'PATCH',
+    body: { locale, commentsMode },
+  })
+export const moderateAdminNewsComment = (id, status, locale = 'es') =>
+  adminRequest(`/news/comments/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`, {
+    method: 'PATCH',
+    body: { status },
+  })
 export const deleteAdminNewsComment = (id, locale = 'es') =>
   adminRequest(`/news/comments/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`, {
     method: 'DELETE',

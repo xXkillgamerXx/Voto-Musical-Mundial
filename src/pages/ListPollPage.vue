@@ -52,6 +52,9 @@ import InFeedAd from "../components/InFeedAd.vue";
 const ActivePolls = defineAsyncComponent(() => import("../components/ActivePolls.vue"));
 const EmbedAd = defineAsyncComponent(() => import("../components/EmbedAd.vue"));
 const PollComments = defineAsyncComponent(() => import("../components/PollComments.vue"));
+const PollNewsMissionsCard = defineAsyncComponent(
+  () => import("../components/PollNewsMissionsCard.vue"),
+);
 const PollShareNetworksBar = defineAsyncComponent(
   () => import("../components/PollShareNetworksBar.vue"),
 );
@@ -5388,6 +5391,8 @@ onUnmounted(() => {
         </p>
       </section>
     </template>
+
+    <PollNewsMissionsCard v-if="!isEmbeddedPage && showSecondarySections && currentPollId" />
 
     <PollComments
       v-if="!isEmbeddedPage && showSecondarySections && currentPollId"

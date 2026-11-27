@@ -381,6 +381,8 @@ export class MailService implements OnModuleInit {
     to: string;
     subject?: string;
     message?: string;
+    html?: string | null;
+    identity?: MailIdentity;
     mode?: 'test' | 'broadcast' | 'poll';
     kind?: MailMetricKind;
     locale?: string | null;
@@ -393,47 +395,75 @@ export class MailService implements OnModuleInit {
     const to = String(input.to || '')
       .trim()
       .toLowerCase();
-    const built =
-      input.mode === 'poll'
-        ? buildPollNotifyEmail({
-            subject: input.subject,
-            message: input.message,
-            locale: input.locale,
-            ctaUrl: input.ctaUrl,
-            ctaLabel: input.ctaLabel,
-            coverImageUrl: input.coverImageUrl,
-            subtitle: input.subtitle,
-            vars: input.vars,
-          })
-        : buildAdminTestEmail({
-            subject: input.subject,
-            message: input.message,
-            mode: input.mode === 'broadcast' ? 'broadcast' : 'test',
-            locale: input.locale,
-            ctaUrl: input.ctaUrl,
-            ctaLabel: input.ctaLabel,
-            vars: input.vars,
-          });
-    const { subject, text, html } = built;
+    const rawCustomHtml = String(input.html || '').trim();
+    let subject: string;
+    let text: string;
+    let html: string;
+
+    if (rawCustomHtml) {
+      const vars = input.vars || {};
+      const interpolate = (tpl: string) =>
+        tpl.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) =>
+          String(vars[key] ?? ''),
+        );
+      subject = interpolate(String(input.subject || 'Music Mundial').trim() || 'Music Mundial');
+      html = interpolate(rawCustomHtml);
+      text =
+        String(input.message || '').trim() ||
+        html
+          .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+          .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim() ||
+        subject;
+    } else {
+      const built =
+        input.mode === 'poll'
+          ? buildPollNotifyEmail({
+              subject: input.subject,
+              message: input.message,
+              locale: input.locale,
+              ctaUrl: input.ctaUrl,
+              ctaLabel: input.ctaLabel,
+              coverImageUrl: input.coverImageUrl,
+              subtitle: input.subtitle,
+              vars: input.vars,
+            })
+          : buildAdminTestEmail({
+              subject: input.subject,
+              message: input.message,
+              mode: input.mode === 'broadcast' ? 'broadcast' : 'test',
+              locale: input.locale,
+              ctaUrl: input.ctaUrl,
+              ctaLabel: input.ctaLabel,
+              vars: input.vars,
+            });
+      subject = built.subject;
+      text = built.text;
+      html = built.html;
+    }
 
     const info = await this.sendMail({
       to,
       subject,
       text,
       html,
+      identity: input.identity === 'info' ? 'info' : 'vote',
       kind:
         input.kind ||
         (input.mode === 'poll' ? 'poll' : input.mode === 'broadcast' ? 'broadcast' : 'test'),
-      attachments: this.logoPath
-        ? [
-            {
-              filename: 'logo-votos.png',
-              path: this.logoPath,
-              cid: PASSWORD_RESET_LOGO_CID,
-              contentType: 'image/png',
-            },
-          ]
-        : undefined,
+      attachments:
+        !rawCustomHtml && this.logoPath
+          ? [
+              {
+                filename: 'logo-votos.png',
+                path: this.logoPath,
+                cid: PASSWORD_RESET_LOGO_CID,
+                contentType: 'image/png',
+              },
+            ]
+          : undefined,
     });
 
     return {

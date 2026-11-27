@@ -15,6 +15,15 @@ export class SendTestEmailDto {
   message?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(100000)
+  html?: string;
+
+  @IsOptional()
+  @IsIn(['vote', 'info'])
+  identity?: 'vote' | 'info';
+
+  @IsOptional()
   @IsIn(['test', 'broadcast', 'poll'])
   mode?: 'test' | 'broadcast' | 'poll';
 

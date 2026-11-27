@@ -13,6 +13,7 @@ import { normalizeSlug } from '../../common/poll-lookup';
 import { serialize } from '../../common/serialize';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { MissionProgressService, type MissionAwardResult } from '../missions/mission-progress.service';
 import { ListNewsDto } from './dto/list-news.dto';
 import { UpsertNewsPostDto } from './dto/upsert-news-post.dto';
 import { NewsLocale, NewsMysqlService } from './news-mysql';
@@ -39,7 +40,31 @@ type NewsCommentRow = {
   author_photo: string | null;
   body: string;
   gif?: string | NewsCommentGif | null;
+  status?: string | null;
   created_at: Date | string;
+};
+
+type NewsCommentsMode = 'open' | 'moderated' | 'disabled';
+type NewsCommentStatus = 'approved' | 'pending' | 'rejected';
+
+const normalizeNewsCommentsMode = (value?: string | null): NewsCommentsMode => {
+  const raw = String(value || '').trim().toLowerCase();
+  if (raw === 'moderated') return 'moderated';
+  if (raw === 'closed' || raw === 'disabled' || raw === 'hidden') return 'disabled';
+  return 'open';
+};
+
+const toWpCommentStatus = (value?: string | null): 'open' | 'moderated' | 'closed' => {
+  const mode = normalizeNewsCommentsMode(value);
+  if (mode === 'disabled') return 'closed';
+  return mode;
+};
+
+const normalizeNewsCommentStatus = (value?: string | null): NewsCommentStatus => {
+  const raw = String(value || '').trim().toLowerCase();
+  if (raw === 'pending') return 'pending';
+  if (raw === 'rejected') return 'rejected';
+  return 'approved';
 };
 
 type PostRow = {
@@ -51,6 +76,7 @@ type PostRow = {
   post_date: Date | string;
   post_modified?: Date | string;
   post_status?: string;
+  comment_status?: string;
   post_author?: number;
   comment_count: number;
   author_name?: string | null;
@@ -143,6 +169,7 @@ const toCard = (post: PostRow, categories: Array<{ slug: string; name: string }>
     modifiedAt: post.post_modified || post.post_date,
     viewCount: Number(post.view_count || 0),
     commentCount: Number(post.comment_count || 0),
+    commentsMode: normalizeNewsCommentsMode(post.comment_status),
     category: category?.name || (locale === 'en' ? 'News' : 'Noticias'),
     categorySlug: category?.slug || 'noticias',
     categories,
@@ -183,6 +210,51 @@ const LEGACY_RESERVED = new Set([
   'foro',
 ]);
 
+type AuthorSocials = {
+  x?: string;
+  instagram?: string;
+  tiktok?: string;
+  youtube?: string;
+  facebook?: string;
+  linkedin?: string;
+};
+
+const AUTHOR_SOCIAL_KEYS: Array<keyof AuthorSocials> = [
+  'x',
+  'instagram',
+  'tiktok',
+  'youtube',
+  'facebook',
+  'linkedin',
+];
+
+const sanitizeSocialUrl = (raw?: unknown) => {
+  const value = String(raw || '').trim().slice(0, 300);
+  if (!value) return '';
+  if (!/^https?:\/\//i.test(value)) return '';
+  return value;
+};
+
+const normalizeAuthorSocials = (input?: Record<string, unknown> | null): AuthorSocials => {
+  const out: AuthorSocials = {};
+  if (!input || typeof input !== 'object') return out;
+  for (const key of AUTHOR_SOCIAL_KEYS) {
+    const clean = sanitizeSocialUrl(input[key]);
+    if (clean) out[key] = clean;
+  }
+  return out;
+};
+
+const parseAuthorSocials = (raw?: string | null): AuthorSocials => {
+  const text = String(raw || '').trim();
+  if (!text) return {};
+  try {
+    return normalizeAuthorSocials(JSON.parse(text));
+  } catch {
+    return {};
+  }
+};
+
 @Injectable()
 export class NewsService {
   private readonly logger = new Logger(NewsService.name);
@@ -192,6 +264,7 @@ export class NewsService {
     private readonly prisma: PrismaService,
     private readonly sitemaps: NewsSitemapService,
     private readonly redis: RedisService,
+    private readonly missionProgress: MissionProgressService,
   ) {}
 
   private homeCacheKey(locale: NewsLocale) {
@@ -568,7 +641,7 @@ export class NewsService {
     );
 
     const ids = rows.map((row) => Number(row.ID)).filter((id) => id > 0);
-    const metaByUser = new Map<number, { bio: string; photo: string; site: string }>();
+    const metaByUser = new Map<number, { bio: string; photo: string; site: string; socials: AuthorSocials }>();
     if (ids.length) {
       try {
         const metas = await this.mysql.query<{ user_id: number; meta_key: string; meta_value: string }>(
@@ -576,14 +649,15 @@ export class NewsService {
           `SELECT user_id, meta_key, meta_value
            FROM wpgn_usermeta
            WHERE user_id IN (${ids.map(() => '?').join(',')})
-             AND meta_key IN ('description', 'vmm_avatar', 'vmm_website')`,
+             AND meta_key IN ('description', 'vmm_avatar', 'vmm_website', 'vmm_socials')`,
           ids,
         );
         for (const meta of metas) {
-          const current = metaByUser.get(Number(meta.user_id)) || { bio: '', photo: '', site: '' };
+          const current = metaByUser.get(Number(meta.user_id)) || { bio: '', photo: '', site: '', socials: {} };
           if (meta.meta_key === 'description') current.bio = String(meta.meta_value || '');
           if (meta.meta_key === 'vmm_avatar') current.photo = String(meta.meta_value || '');
           if (meta.meta_key === 'vmm_website') current.site = String(meta.meta_value || '');
+          if (meta.meta_key === 'vmm_socials') current.socials = parseAuthorSocials(meta.meta_value);
           metaByUser.set(Number(meta.user_id), current);
         }
       } catch (error) {
@@ -594,7 +668,7 @@ export class NewsService {
     return rows.map((row) => {
       const linked = String(row.user_url || '').startsWith('vmm:');
       const slug = row.user_nicename || row.user_login;
-      const meta = metaByUser.get(Number(row.ID)) || { bio: '', photo: '', site: '' };
+      const meta = metaByUser.get(Number(row.ID)) || { bio: '', photo: '', site: '', socials: {} };
       return {
         id: String(row.ID),
         name: row.display_name || row.user_login,
@@ -604,6 +678,7 @@ export class NewsService {
         bio: meta.bio,
         photoUrl: meta.photo || gravatarUrl(row.user_email),
         website: linked ? meta.site : String(row.user_url || ''),
+        socials: meta.socials,
         linkedUserId: linked ? String(row.user_url).slice(4) : '',
         postCount: Number(row.posts || 0),
         href: publicHref(locale, `author/${slug}`),
@@ -632,6 +707,7 @@ export class NewsService {
       bio?: string;
       website?: string;
       photoUrl?: string;
+      socials?: Record<string, unknown> | null;
       linkedUserId?: string | null;
     },
   ) {
@@ -711,6 +787,15 @@ export class NewsService {
     if (body.photoUrl != null) {
       await this.setUserMeta(locale, userId, 'vmm_avatar', String(body.photoUrl || '').trim().slice(0, 500));
     }
+    if (body.socials !== undefined) {
+      const cleanSocials = normalizeAuthorSocials(body.socials);
+      await this.setUserMeta(
+        locale,
+        userId,
+        'vmm_socials',
+        Object.keys(cleanSocials).length ? JSON.stringify(cleanSocials) : '',
+      );
+    }
     const latest = await this.mysql.query<{ user_url: string; user_nicename: string }>(
       locale,
       `SELECT user_url, user_nicename FROM wpgn_users WHERE ID = ? LIMIT 1`,
@@ -723,6 +808,163 @@ export class NewsService {
       ...profile,
       linkedUserId: linkedUrl.startsWith('vmm:') ? linkedUrl.slice(4) : '',
     });
+  }
+
+  /**
+   * Crea un autor nuevo en el idioma elegido. Inserta la fila mínima y luego
+   * reutiliza la edición para bio, foto, web y cuenta VMM.
+   */
+  async adminCreateAuthor(body: {
+    locale?: string;
+    name?: string;
+    bio?: string;
+    website?: string;
+    photoUrl?: string;
+    socials?: Record<string, unknown> | null;
+    linkedUserId?: string | null;
+  }) {
+    const locale = this.mysql.locale(body.locale);
+    const name = String(body.name || '').trim().slice(0, 250);
+    if (!name) throw new BadRequestException('Escribe el nombre público del autor.');
+
+    const base =
+      name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'autor';
+    let nice = base;
+    for (let suffix = 2; suffix < 100; suffix += 1) {
+      const taken = await this.mysql.query<{ ID: number }>(
+        locale,
+        `SELECT ID FROM wpgn_users WHERE user_nicename = ? OR user_login = ? LIMIT 1`,
+        [nice, nice],
+      );
+      if (!taken[0]) break;
+      nice = `${base}-${suffix}`.slice(0, 50);
+    }
+
+    const inserted = await this.mysql.exec(
+      locale,
+      `INSERT INTO wpgn_users (
+        user_login, user_pass, user_nicename, user_email, user_url,
+        user_registered, user_activation_key, user_status, display_name
+      ) VALUES (?, '', ?, '', '', ?, '', 0, ?)`,
+      [nice, nice, this.wpStamp(new Date()), name],
+    );
+    const id = Number(inserted.insertId || 0);
+    if (!id) throw new BadRequestException('No se pudo crear el autor.');
+
+    return this.adminUpdateAuthor(String(id), { ...body, locale, name });
+  }
+
+  /**
+   * Copia (o sincroniza si ya existe por slug o cuenta VMM) un autor al otro idioma (ES ↔ EN).
+   */
+  async copyAuthorToLocale(idRaw: string, body: { locale?: string; targetLocale?: string }) {
+    const sourceLocale = this.mysql.locale(body.locale);
+    const targetLocale: NewsLocale = body.targetLocale
+      ? this.mysql.locale(body.targetLocale)
+      : sourceLocale === 'es'
+        ? 'en'
+        : 'es';
+    if (sourceLocale === targetLocale) {
+      throw new BadRequestException('El idioma de destino debe ser distinto.');
+    }
+    const userId = Number(idRaw);
+    if (!Number.isFinite(userId) || userId <= 0) throw new NotFoundException('No encontramos a ese autor.');
+
+    const rows = await this.mysql.query<{
+      ID: number;
+      display_name: string;
+      user_login: string;
+      user_nicename: string;
+      user_email: string;
+      user_url: string;
+    }>(
+      sourceLocale,
+      `SELECT ID, display_name, user_login, user_nicename, user_email, user_url
+       FROM wpgn_users WHERE ID = ? LIMIT 1`,
+      [userId],
+    );
+    const source = rows[0];
+    if (!source) throw new NotFoundException('No encontramos a ese autor.');
+
+    const slug = String(source.user_nicename || source.user_login || '').trim().toLowerCase();
+    const profile = await this.authorProfile(sourceLocale, slug);
+    const linkedUserId = String(source.user_url || '').startsWith('vmm:') ? String(source.user_url).slice(4) : '';
+    const name = String(source.display_name || source.user_login || '').trim().slice(0, 250);
+
+    // Check if equivalent author already exists in targetLocale by VMM link or slug.
+    let existingId = 0;
+    if (linkedUserId) {
+      const byLink = await this.mysql.query<{ ID: number }>(
+        targetLocale,
+        `SELECT ID FROM wpgn_users WHERE user_url = ? LIMIT 1`,
+        [`vmm:${linkedUserId}`],
+      );
+      if (byLink[0]) existingId = Number(byLink[0].ID);
+    }
+    if (!existingId && slug) {
+      const bySlug = await this.mysql.query<{ ID: number }>(
+        targetLocale,
+        `SELECT ID FROM wpgn_users WHERE user_nicename = ? OR user_login = ? LIMIT 1`,
+        [slug, slug],
+      );
+      if (bySlug[0]) existingId = Number(bySlug[0].ID);
+    }
+
+    const payload = {
+      locale: targetLocale,
+      name,
+      bio: profile?.bio || '',
+      website: profile?.website || '',
+      photoUrl: profile?.photoUrl && !/gravatar\.com/i.test(profile.photoUrl) ? profile.photoUrl : '',
+      socials: profile?.socials || {},
+      linkedUserId: linkedUserId || undefined,
+    };
+
+    if (existingId > 0) {
+      const author = await this.adminUpdateAuthor(String(existingId), payload);
+      return serialize({ ok: true, action: 'updated', targetLocale, author });
+    }
+
+    const base =
+      slug ||
+      name
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) ||
+      'autor';
+    let nice = base.slice(0, 50);
+    for (let suffix = 2; suffix < 100; suffix += 1) {
+      const taken = await this.mysql.query<{ ID: number }>(
+        targetLocale,
+        `SELECT ID FROM wpgn_users WHERE user_nicename = ? OR user_login = ? LIMIT 1`,
+        [nice, nice],
+      );
+      if (!taken[0]) break;
+      nice = `${base.slice(0, 42)}-${suffix}`.slice(0, 50);
+    }
+
+    const inserted = await this.mysql.exec(
+      targetLocale,
+      `INSERT INTO wpgn_users (
+        user_login, user_pass, user_nicename, user_email, user_url,
+        user_registered, user_activation_key, user_status, display_name
+      ) VALUES (?, '', ?, ?, '', ?, '', 0, ?)`,
+      [nice, nice, String(source.user_email || '').slice(0, 100), this.wpStamp(new Date()), name],
+    );
+    const newId = Number(inserted.insertId || 0);
+    if (!newId) throw new BadRequestException('No se pudo copiar el autor al otro idioma.');
+
+    const author = await this.adminUpdateAuthor(String(newId), payload);
+    return serialize({ ok: true, action: 'created', targetLocale, author });
   }
 
   /** Pasa todas las noticias de un autor a otro, en el idioma elegido. */
@@ -1181,10 +1423,26 @@ export class NewsService {
     });
   }
 
+  private async getPostCommentsMode(locale: NewsLocale, postId: number): Promise<NewsCommentsMode> {
+    const rows = await this.mysql.query<{ comment_status?: string | null }>(
+      locale,
+      `SELECT comment_status FROM wpgn_posts WHERE ID = ? LIMIT 1`,
+      [postId],
+    );
+    return normalizeNewsCommentsMode(rows[0]?.comment_status);
+  }
+
   async listComments(slug: string, localeValue?: string, actor?: { id: bigint } | null) {
     const locale = this.mysql.locale(localeValue);
     const postId = await this.requirePublishedId(locale, slug);
-    return serialize({ items: await this.commentsFor(locale, postId, actor?.id ? String(actor.id) : '') });
+    const commentsMode = await this.getPostCommentsMode(locale, postId);
+    if (commentsMode === 'disabled') {
+      return serialize({ items: [], commentsMode });
+    }
+    return serialize({
+      items: await this.commentsFor(locale, postId, actor?.id ? String(actor.id) : ''),
+      commentsMode,
+    });
   }
 
   async reactComment(
@@ -1473,10 +1731,58 @@ export class NewsService {
     });
   }
 
-  async adminListComments(id: string, localeValue?: string) {
+  async adminListComments(id: string, localeValue?: string, statusFilter?: string) {
     const locale = this.mysql.locale(localeValue);
     const postId = await this.requirePostId(locale, id);
-    return serialize({ items: await this.commentsFor(locale, postId) });
+    await this.ensureCommentsTable(locale);
+    const [commentsMode, allItems] = await Promise.all([
+      this.getPostCommentsMode(locale, postId),
+      this.commentsFor(locale, postId, '', { includeAll: true }),
+    ]);
+    const counts = {
+      all: allItems.length,
+      pending: 0,
+      approved: 0,
+      rejected: 0,
+    };
+    for (const item of allItems) {
+      if (item.status === 'pending') counts.pending += 1;
+      else if (item.status === 'rejected') counts.rejected += 1;
+      else counts.approved += 1;
+    }
+    const filter = String(statusFilter || 'all').trim().toLowerCase();
+    const items =
+      filter === 'pending' || filter === 'approved' || filter === 'rejected'
+        ? allItems.filter((item) => item.status === filter)
+        : allItems;
+    return serialize({ items, commentsMode, counts });
+  }
+
+  async adminSetPostCommentsMode(id: string, localeValue?: string, mode?: string) {
+    const locale = this.mysql.locale(localeValue);
+    const postId = await this.requirePostId(locale, id);
+    const normalized = normalizeNewsCommentsMode(mode);
+    const wpStatus = toWpCommentStatus(normalized);
+    await this.mysql.exec(locale, `UPDATE wpgn_posts SET comment_status = ? WHERE ID = ?`, [wpStatus, postId]);
+    await this.invalidateHomeCache(locale);
+    return serialize({ ok: true, postId: String(postId), commentsMode: normalized });
+  }
+
+  async adminModerateComment(id: string, localeValue?: string, statusValue?: string) {
+    const locale = this.mysql.locale(localeValue);
+    await this.ensureCommentsTable(locale);
+    const commentId = Number(id);
+    if (!Number.isFinite(commentId) || commentId <= 0) throw new NotFoundException('El comentario no existe.');
+    const nextStatus = normalizeNewsCommentStatus(statusValue);
+    const rows = await this.mysql.query<{ post_id: number }>(
+      locale,
+      `SELECT post_id FROM vmm_comments WHERE id = ? LIMIT 1`,
+      [commentId],
+    );
+    if (!rows[0]) throw new NotFoundException('El comentario no existe.');
+    await this.mysql.exec(locale, `UPDATE vmm_comments SET status = ? WHERE id = ?`, [nextStatus, commentId]);
+    await this.syncCommentCount(locale, Number(rows[0].post_id));
+    return serialize({ ok: true, id: String(commentId), status: nextStatus });
   }
 
   async createComment(
@@ -1489,6 +1795,14 @@ export class NewsService {
   ) {
     const locale = this.mysql.locale(localeValue);
     const postId = await this.requirePublishedId(locale, slug);
+    const commentsMode = await this.getPostCommentsMode(locale, postId);
+    if (commentsMode === 'disabled') {
+      throw new BadRequestException(
+        locale === 'en'
+          ? 'Comments are disabled on this article.'
+          : 'Los comentarios están desactivados en esta noticia.',
+      );
+    }
     const body = String(text || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     const gif = this.normalizeCommentGif(gifValue);
     if (body.length < 2 && !gif) throw new BadRequestException('Escribe un comentario.');
@@ -1496,9 +1810,13 @@ export class NewsService {
     if (body && (await isCommentLanguageBlocked(body))) throw new BadRequestException(BLOCKED_LANGUAGE_MESSAGE);
     const user = await this.prisma.user.findUnique({
       where: { id: actor.id },
-      select: { id: true, username: true, displayName: true, photoUrl: true },
+      select: { id: true, username: true, displayName: true, photoUrl: true, role: true },
     });
     if (!user) throw new BadRequestException('Inicia sesión para comentar.');
+    const role = String(user.role || '').toLowerCase();
+    const isAdmin = role === 'admin' || role === 'superadmin' || role === 'owner';
+    const initialStatus: NewsCommentStatus =
+      commentsMode === 'moderated' && !isAdmin ? 'pending' : 'approved';
     await this.ensureCommentsTable(locale);
     let parentId: number | null = null;
     const rawParent = Number(parentIdValue || 0);
@@ -1514,8 +1832,8 @@ export class NewsService {
     }
     const inserted = await this.mysql.exec(
       locale,
-      `INSERT INTO vmm_comments (post_id, parent_id, user_id, author_name, author_username, author_photo, body, gif, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO vmm_comments (post_id, parent_id, user_id, author_name, author_username, author_photo, body, gif, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         postId,
         parentId,
@@ -1525,10 +1843,17 @@ export class NewsService {
         user.photoUrl || null,
         body,
         gif ? JSON.stringify(gif) : null,
+        initialStatus,
         this.wpStamp(new Date()),
       ],
     );
     await this.syncCommentCount(locale, postId);
+    let missionUpdates: MissionAwardResult[] = [];
+    try {
+      missionUpdates = await this.missionProgress.trackNewsComment(user.id);
+    } catch {
+      missionUpdates = [];
+    }
     return serialize({
       id: String(inserted.insertId || ''),
       postId: String(postId),
@@ -1539,11 +1864,14 @@ export class NewsService {
       authorPhotoUrl: user.photoUrl || '',
       body,
       gif,
+      status: initialStatus,
+      pending: initialStatus === 'pending',
       createdAt: new Date().toISOString(),
       score: 0,
       myVote: 0,
       reactions: { love: 0, laugh: 0, wow: 0, fire: 0 },
       myReaction: null,
+      missionUpdates,
     });
   }
 
@@ -1730,7 +2058,7 @@ export class NewsService {
 
   private postSelect(light = false) {
     const content = light ? '' : 'p.post_content, ';
-    return `SELECT p.ID, p.post_title, p.post_name, p.post_excerpt, ${content}p.post_date, p.post_modified, p.post_status, p.post_author,
+    return `SELECT p.ID, p.post_title, p.post_name, p.post_excerpt, ${content}p.post_date, p.post_modified, p.post_status, p.comment_status, p.post_author,
       p.comment_count, COALESCE(NULLIF(u.display_name, ''), u.user_nicename, u.user_login) AS author_name,
       u.user_nicename AS author_nicename, u.user_email AS author_email, att.guid AS cover_url,
       att.post_excerpt AS cover_caption, imgalt.meta_value AS cover_alt
@@ -1908,15 +2236,20 @@ export class NewsService {
 
     let id = postId;
     if (id) {
+      const wpCommentStatus =
+        body.commentsMode !== undefined ? toWpCommentStatus(body.commentsMode) : null;
       await this.mysql.exec(
         locale,
         `UPDATE wpgn_posts SET
           post_author = ?, post_date = ?, post_date_gmt = ?, post_content = ?, post_title = ?,
-          post_excerpt = ?, post_status = ?, post_name = ?, post_modified = ?, post_modified_gmt = ?, guid = ?
+          post_excerpt = ?, post_status = ?, ${wpCommentStatus ? 'comment_status = ?, ' : ''}post_name = ?, post_modified = ?, post_modified_gmt = ?, guid = ?
          WHERE ID = ?`,
-        [authorWpId, date, gmt, content, title, excerpt, status, slug, now, nowGmt, `/${locale}/${slug}`, id],
+        wpCommentStatus
+          ? [authorWpId, date, gmt, content, title, excerpt, status, wpCommentStatus, slug, now, nowGmt, `/${locale}/${slug}`, id]
+          : [authorWpId, date, gmt, content, title, excerpt, status, slug, now, nowGmt, `/${locale}/${slug}`, id],
       );
     } else {
+      const wpCommentStatus = toWpCommentStatus(body.commentsMode);
       const inserted = await this.mysql.exec(
         locale,
         `INSERT INTO wpgn_posts (
@@ -1924,8 +2257,8 @@ export class NewsService {
           post_status, comment_status, ping_status, post_password, post_name,
           to_ping, pinged, post_modified, post_modified_gmt, post_content_filtered,
           post_parent, guid, menu_order, post_type, post_mime_type, comment_count
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 'closed', '', ?, '', '', ?, ?, '', 0, '', 0, 'post', '', 0)`,
-        [authorWpId, date, gmt, content, title, excerpt, status, slug, now, nowGmt],
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'closed', '', ?, '', '', ?, ?, '', 0, '', 0, 'post', '', 0)`,
+        [authorWpId, date, gmt, content, title, excerpt, status, wpCommentStatus, slug, now, nowGmt],
       );
       id = inserted.insertId;
       if (!id) throw new BadRequestException('No se pudo crear la noticia.');
@@ -2819,6 +3152,7 @@ export class NewsService {
 
   private commentsReady = new Set<NewsLocale>();
   private commentsGifReady = new Set<NewsLocale>();
+  private commentsStatusReady = new Set<NewsLocale>();
   private commentVotesReady = new Set<NewsLocale>();
   private commentReactionsReady = new Set<NewsLocale>();
   private commentReportsReady = new Set<NewsLocale>();
@@ -2849,6 +3183,7 @@ export class NewsService {
           author_photo TEXT NULL,
           body TEXT NOT NULL,
           gif TEXT NULL,
+          status VARCHAR(16) NOT NULL DEFAULT 'approved',
           created_at DATETIME NOT NULL,
           PRIMARY KEY (id),
           KEY post_id (post_id),
@@ -2876,6 +3211,17 @@ export class NewsService {
         /* column already exists on upgraded DBs */
       }
       this.commentsGifReady.add(locale);
+    }
+    if (!this.commentsStatusReady.has(locale)) {
+      try {
+        await this.mysql.exec(
+          locale,
+          `ALTER TABLE vmm_comments ADD COLUMN status VARCHAR(16) NOT NULL DEFAULT 'approved' AFTER gif`,
+        );
+      } catch {
+        /* column already exists on upgraded DBs */
+      }
+      this.commentsStatusReady.add(locale);
     }
   }
 
@@ -3106,6 +3452,7 @@ export class NewsService {
       authorPhotoUrl: row.author_photo || undefined,
       body: row.body,
       gif: this.normalizeCommentGif(row.gif || null),
+      status: normalizeNewsCommentStatus(row.status),
       createdAt: row.created_at,
       score: Number(row.score || 0),
       myVote: Number(row.my_vote || 0) === 1 || Number(row.my_vote || 0) === -1 ? Number(row.my_vote) : 0,
@@ -3119,10 +3466,25 @@ export class NewsService {
     };
   }
 
-  private async commentsFor(locale: NewsLocale, postId: number, viewerUserId = '') {
+  private async commentsFor(
+    locale: NewsLocale,
+    postId: number,
+    viewerUserId = '',
+    options?: { includeAll?: boolean },
+  ) {
     await this.ensureCommentsTable(locale);
     await this.ensureCommentVotesTable(locale);
     await this.ensureCommentReactionsTable(locale);
+    const includeAll = Boolean(options?.includeAll);
+    const whereClause = includeAll
+      ? `WHERE c.post_id = ?`
+      : viewerUserId
+        ? `WHERE c.post_id = ? AND (COALESCE(c.status, 'approved') = 'approved' OR (c.user_id = ? AND COALESCE(c.status, 'approved') = 'pending'))`
+        : `WHERE c.post_id = ? AND COALESCE(c.status, 'approved') = 'approved'`;
+    const params: unknown[] = [viewerUserId || '', viewerUserId || '', postId];
+    if (!includeAll && viewerUserId) {
+      params.push(viewerUserId);
+    }
     const rows = await this.mysql.query<
       NewsCommentRow & {
         score: number;
@@ -3135,7 +3497,7 @@ export class NewsService {
       }
     >(
       locale,
-      `SELECT c.id, c.post_id, c.parent_id, c.user_id, c.author_name, c.author_username, c.author_photo, c.body, c.gif, c.created_at,
+      `SELECT c.id, c.post_id, c.parent_id, c.user_id, c.author_name, c.author_username, c.author_photo, c.body, c.gif, c.status, c.created_at,
               COALESCE((SELECT SUM(v.value) FROM vmm_comment_votes v WHERE v.comment_id = c.id), 0) AS score,
               (SELECT v.value FROM vmm_comment_votes v WHERE v.comment_id = c.id AND v.user_id = ? LIMIT 1) AS my_vote,
               COALESCE((SELECT COUNT(*) FROM vmm_comment_reactions r WHERE r.comment_id = c.id AND r.reaction = 'love'), 0) AS love_count,
@@ -3144,10 +3506,10 @@ export class NewsService {
               COALESCE((SELECT COUNT(*) FROM vmm_comment_reactions r WHERE r.comment_id = c.id AND r.reaction = 'fire'), 0) AS fire_count,
               (SELECT r.reaction FROM vmm_comment_reactions r WHERE r.comment_id = c.id AND r.user_id = ? LIMIT 1) AS my_reaction
        FROM vmm_comments c
-       WHERE c.post_id = ?
+       ${whereClause}
        ORDER BY c.created_at ASC, c.id ASC
        LIMIT 200`,
-      [viewerUserId || '', viewerUserId || '', postId],
+      params,
     );
     return rows.map((row) => this.mapComment(row));
   }
@@ -3157,7 +3519,7 @@ export class NewsService {
       await this.ensureCommentsTable(locale);
       const rows = await this.mysql.query<{ total: number }>(
         locale,
-        `SELECT COUNT(*) AS total FROM vmm_comments WHERE post_id = ?`,
+        `SELECT COUNT(*) AS total FROM vmm_comments WHERE post_id = ? AND COALESCE(status, 'approved') = 'approved'`,
         [postId],
       );
       return Number(rows[0]?.total || 0);
@@ -3206,17 +3568,19 @@ export class NewsService {
     let bio = '';
     let photoUrl = '';
     let extraSite = '';
+    let socials: AuthorSocials = {};
     let postCount = 0;
     try {
       const metas = await this.mysql.query<{ meta_key: string; meta_value: string }>(
         locale,
-        `SELECT meta_key, meta_value FROM wpgn_usermeta WHERE user_id = ? AND meta_key IN ('description', 'vmm_avatar', 'vmm_website')`,
+        `SELECT meta_key, meta_value FROM wpgn_usermeta WHERE user_id = ? AND meta_key IN ('description', 'vmm_avatar', 'vmm_website', 'vmm_socials')`,
         [user.ID],
       );
       for (const row of metas) {
         if (row.meta_key === 'description') bio = String(row.meta_value || '').trim();
         if (row.meta_key === 'vmm_avatar') photoUrl = String(row.meta_value || '').trim();
         if (row.meta_key === 'vmm_website') extraSite = String(row.meta_value || '').trim();
+        if (row.meta_key === 'vmm_socials') socials = parseAuthorSocials(row.meta_value);
       }
     } catch {
       bio = '';
@@ -3240,6 +3604,7 @@ export class NewsService {
       bio,
       photoUrl: photoUrl || gravatarUrl(user.user_email),
       website,
+      socials,
       postCount,
     };
   }
