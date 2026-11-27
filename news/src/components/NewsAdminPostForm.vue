@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import type { AuthorPreview } from '../lib/authorPreview'
 import {
   createAdminNewsPost,
@@ -25,6 +25,8 @@ type WpAuthor = {
   email: string
   postCount: number
   photoUrl?: string
+  bio?: string
+  slug?: string
   linkedUserId?: string
 }
 type Account = {
@@ -197,14 +199,29 @@ const onCaptureNavClick = (event: MouseEvent) => {
   requestLeave(`${url.pathname}${url.search}${url.hash}`)
 }
 const authorPreview = inject<Ref<AuthorPreview | null>>('authorPreview', ref(null))
-const isAuthorView = inject<ComputedRef<boolean>>(
-  'isAuthorView',
-  computed(() => false),
-)
 const canChangeAuthor = computed(() => {
-  if (authorPreview.value || isAuthorView.value) return false
-  return ['admin', 'superadmin', 'owner'].includes(String(me.value?.role || '').toLowerCase())
+  // La vista previa de un admin sigue fija en ese autor. Un autor real sí puede cambiarlo.
+  if (authorPreview.value) return false
+  return ['admin', 'superadmin', 'owner', 'author'].includes(String(me.value?.role || '').toLowerCase())
 })
+const authorPickerOpen = ref(false)
+const authorQuery = ref('')
+const filteredAuthors = computed(() => {
+  const term = authorQuery.value.trim().toLowerCase()
+  if (!term) return wpAuthors.value
+  return wpAuthors.value.filter((item) =>
+    `${item.name} ${item.email || ''} ${item.bio || ''} ${item.slug || ''}`.toLowerCase().includes(term),
+  )
+})
+const openAuthorPicker = () => {
+  if (!canChangeAuthor.value || lookupsLoading.value) return
+  authorQuery.value = ''
+  authorPickerOpen.value = true
+}
+const pickAuthor = (author: WpAuthor) => {
+  form.value.wpAuthorId = String(author.id)
+  authorPickerOpen.value = false
+}
 const selectedAuthor = computed(
   () => wpAuthors.value.find((item) => String(item.id) === String(form.value.wpAuthorId)) || null,
 )
@@ -657,7 +674,7 @@ const save = async () => {
     categoryIds: form.value.categoryIds || [],
     tags: form.value.tags || [],
     attachments: form.value.attachments || [],
-    authorUserId: selectedAuthor.value?.linkedUserId || (!isEditing.value ? me.value?.id : undefined) || undefined,
+    authorUserId: selectedAuthor.value?.linkedUserId || undefined,
     wpAuthorId: form.value.wpAuthorId ? Number(form.value.wpAuthorId) : undefined,
   }
   try {
@@ -838,31 +855,27 @@ onUnmounted(() => {
 
         <article class="na-card">
           <span class="kicker">Autor</span>
-          <p class="na-help">
-            Elige un autor del panel Autores. Edita nombre, bio, foto y vínculo VMM allí.
-          </p>
-          <div v-if="selectedAuthor" class="na-author-chip">
-            <img v-if="selectedAuthor.photoUrl" :src="selectedAuthor.photoUrl" alt="" />
-            <span v-else class="ph">{{ selectedAuthor.name.slice(0, 1) }}</span>
+          <p class="na-help">Pulsa el autor para cambiar quién firma esta noticia.</p>
+          <button
+            type="button"
+            class="na-author-chip na-author-open"
+            :disabled="!canChangeAuthor || lookupsLoading"
+            @click="openAuthorPicker"
+          >
+            <img v-if="selectedAuthor?.photoUrl" :src="selectedAuthor.photoUrl" alt="" />
+            <span v-else class="ph">{{ (selectedAuthor?.name || 'A').slice(0, 1) }}</span>
             <div>
-              <b>{{ selectedAuthor.name }}</b>
-              <small>
+              <b>{{ lookupsLoading ? 'Cargando autores…' : selectedAuthor?.name || 'Elegir autor' }}</b>
+              <small v-if="selectedAuthor">
                 {{ selectedAuthor.email || 'Autor de noticias' }}
                 ·
                 {{ selectedAuthor.linkedUserId ? 'Cuenta VMM vinculada' : 'Sin cuenta VMM' }}
+                · {{ selectedAuthor.postCount }} notas
               </small>
+              <small v-else>Se abre la lista de autores</small>
             </div>
-          </div>
-          <label>
-            Autor de la nota
-            <select v-model="form.wpAuthorId" :disabled="!canChangeAuthor || lookupsLoading">
-              <option disabled value="">{{ lookupsLoading ? 'Cargando autores…' : 'Seleccionar autor' }}</option>
-              <option v-for="item in wpAuthors" :key="item.id" :value="String(item.id)">
-                {{ item.name }} · {{ item.postCount }} notas{{ item.linkedUserId ? ' · VMM' : '' }}
-              </option>
-            </select>
-          </label>
-          <a v-if="canChangeAuthor" class="na-btn" href="/es/admin/autores">Gestionar autores</a>
+            <span v-if="canChangeAuthor" class="na-author-change">Cambiar</span>
+          </button>
         </article>
 
         <article class="na-card">
@@ -960,6 +973,45 @@ onUnmounted(() => {
         <div class="na-form-actions" style="margin-top: 8px">
           <button type="button" class="na-btn solid" @click="closeLeaveModal">Seguir editando</button>
           <button type="button" class="na-btn danger" @click="confirmLeave">Salir sin guardar</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="authorPickerOpen" class="na-modal" @click.self="authorPickerOpen = false" @keydown.esc="authorPickerOpen = false">
+      <div class="na-modal-card na-author-picker" role="dialog" aria-modal="true" aria-labelledby="na-author-pick-title">
+        <div class="na-modal-head">
+          <h2 id="na-author-pick-title">Elegir autor</h2>
+          <button type="button" class="na-modal-close" aria-label="Cerrar" @click="authorPickerOpen = false">×</button>
+        </div>
+        <input
+          v-model="authorQuery"
+          class="na-author-search"
+          type="search"
+          placeholder="Buscar por nombre, correo o bio…"
+        />
+        <p v-if="!filteredAuthors.length" class="na-help">No hay autores que coincidan.</p>
+        <div v-else class="na-author-grid">
+          <button
+            v-for="item in filteredAuthors"
+            :key="item.id"
+            type="button"
+            class="na-author-card"
+            :class="{ on: String(item.id) === String(form.wpAuthorId) }"
+            @click="pickAuthor(item)"
+          >
+            <img v-if="item.photoUrl" class="na-author-card-photo" :src="item.photoUrl" alt="" />
+            <span v-else class="na-author-card-photo ph">{{ (item.name || 'A').slice(0, 1) }}</span>
+            <div class="na-author-card-body">
+              <h3>{{ item.name }}</h3>
+              <small>{{ item.email || 'Sin correo' }}</small>
+              <p v-if="item.bio" class="na-author-bio">{{ item.bio }}</p>
+              <div class="na-author-card-meta">
+                <span class="na-chip">{{ Number(item.postCount || 0).toLocaleString('es') }} notas</span>
+                <span class="na-chip" :class="{ on: Boolean(item.linkedUserId) }">
+                  {{ item.linkedUserId ? 'Cuenta VMM' : 'Sin cuenta VMM' }}
+                </span>
+              </div>
+            </div>
+          </button>
         </div>
       </div>
     </div>

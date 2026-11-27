@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
+  deleteAdminNewsAuthor,
   getAdminNewsAuthors,
   getAdminUsers,
+  transferAdminNewsAuthorPosts,
   updateAdminNewsAuthor,
   uploadAdminImage,
 } from '../../../src/services/api/adminApi'
@@ -46,7 +48,24 @@ const userQuery = ref('')
 const userHits = ref<Account[]>([])
 const searchingUsers = ref(false)
 const photoInput = ref<HTMLInputElement | null>(null)
+const transferOpen = ref(false)
+const transferQuery = ref('')
+const transferTarget = ref<Author | null>(null)
+const transferring = ref(false)
+const deleteOpen = ref(false)
+const deleting = ref(false)
+const listNotice = ref('')
 let searchTimer: ReturnType<typeof setTimeout> | null = null
+
+const transferCandidates = computed(() => {
+  const current = selected.value?.id
+  const term = transferQuery.value.trim().toLowerCase()
+  return items.value.filter((item) => {
+    if (item.id === current) return false
+    if (!term) return true
+    return `${item.name} ${item.email || ''} ${item.slug || ''}`.toLowerCase().includes(term)
+  })
+})
 
 const accountLabel = (user?: Account | null) =>
   user?.displayName || user?.username || user?.email || 'Cuenta'
@@ -75,6 +94,9 @@ const setLocale = (next: 'es' | 'en') => {
   locale.value = next
   selected.value = null
   closeVmmModal()
+  closeTransfer()
+  closeDelete()
+  listNotice.value = ''
   load()
 }
 
@@ -97,6 +119,74 @@ const pick = (author: Author) => {
 const closeEditor = () => {
   selected.value = null
   closeVmmModal()
+  closeTransfer()
+  closeDelete()
+}
+
+const openTransfer = () => {
+  if (!selected.value || !Number(selected.value.postCount || 0)) return
+  transferQuery.value = ''
+  transferTarget.value = null
+  transferOpen.value = true
+}
+
+const closeTransfer = () => {
+  if (transferring.value) return
+  transferOpen.value = false
+  transferTarget.value = null
+  transferQuery.value = ''
+}
+
+const transferPosts = async () => {
+  if (!selected.value || !transferTarget.value || transferring.value) return
+  transferring.value = true
+  errorMessage.value = ''
+  notice.value = ''
+  try {
+    const result = await transferAdminNewsAuthorPosts(selected.value.id, {
+      locale: locale.value,
+      toAuthorId: transferTarget.value.id,
+    })
+    const moved = Number(result?.moved || 0)
+    const toName = result?.toName || transferTarget.value.name
+    transferOpen.value = false
+    transferTarget.value = null
+    await load()
+    notice.value = `${moved.toLocaleString('es')} noticias pasaron a ${toName}.`
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'No se pudieron transferir las noticias.'
+  } finally {
+    transferring.value = false
+  }
+}
+
+const openDelete = () => {
+  if (!selected.value || Number(selected.value.postCount || 0) > 0) return
+  deleteOpen.value = true
+}
+
+const closeDelete = () => {
+  if (deleting.value) return
+  deleteOpen.value = false
+}
+
+const removeAuthor = async () => {
+  if (!selected.value || deleting.value) return
+  deleting.value = true
+  errorMessage.value = ''
+  try {
+    const name = selected.value.name
+    await deleteAdminNewsAuthor(selected.value.id, locale.value)
+    deleteOpen.value = false
+    selected.value = null
+    listNotice.value = `Autor "${name}" eliminado.`
+    await load()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'No se pudo eliminar el autor.'
+    deleteOpen.value = false
+  } finally {
+    deleting.value = false
+  }
 }
 
 const openVmmModal = () => {
@@ -244,6 +334,7 @@ onUnmounted(() => {
         <template v-if="locale === 'en'">Ej. <code>/author/derwynsjose</code> está en English.</template>
         <template v-else>Ej. <code>/es/author/derwyns-diaz</code> está en Español.</template>
       </p>
+      <p v-if="listNotice" class="na-count">{{ listNotice }}</p>
       <p v-if="errorMessage && !selected" class="na-error">{{ errorMessage }}</p>
       <p v-else-if="loading" class="na-empty">Cargando autores…</p>
       <p v-else-if="!items.length" class="na-empty">No hay autores en {{ locale === 'en' ? 'English' : 'Español' }}.</p>
@@ -353,6 +444,34 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <div class="na-authors-section">
+        <div class="na-authors-section-head">
+          <strong>Noticias de este autor</strong>
+          <span class="na-chip">{{ Number(selected.postCount || 0).toLocaleString('es') }} notas</span>
+        </div>
+        <p class="na-help">
+          Si no tiene noticias, puedes eliminarlo. Si tiene, primero transfiérelas a otro autor.
+        </p>
+        <div class="na-author-photo-actions">
+          <button
+            class="na-btn"
+            type="button"
+            :disabled="!Number(selected.postCount || 0) || transferring"
+            @click="openTransfer"
+          >
+            Transferir noticias
+          </button>
+          <button
+            class="na-btn danger"
+            type="button"
+            :disabled="Number(selected.postCount || 0) > 0 || deleting"
+            @click="openDelete"
+          >
+            Eliminar autor
+          </button>
+        </div>
+      </div>
+
       <div class="na-authors-footer">
         <button class="na-btn solid" type="submit" :disabled="saving">{{ saving ? 'Guardando…' : 'Guardar' }}</button>
         <a v-if="selected.href" class="na-btn" :href="selected.href" target="_blank" rel="noopener">Ver perfil</a>
@@ -386,6 +505,66 @@ onUnmounted(() => {
               <b>{{ accountLabel(hit) }}</b>
               <small>{{ hit.email || (hit.username ? `@${hit.username}` : `ID ${hit.id}`) }}</small>
             </span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div v-if="transferOpen && selected" class="na-modal" @click.self="closeTransfer">
+      <div class="na-modal-card na-author-picker" role="dialog" aria-modal="true" aria-labelledby="na-transfer-title">
+        <div class="na-modal-head">
+          <h2 id="na-transfer-title">Transferir noticias</h2>
+          <button class="na-modal-close" type="button" aria-label="Cerrar" :disabled="transferring" @click="closeTransfer">×</button>
+        </div>
+        <p class="na-help">
+          {{ Number(selected.postCount || 0).toLocaleString('es') }} noticias de <b>{{ selected.name }}</b>
+          pasarán al autor que elijas.
+          Solo se pueden pasar a autores del mismo idioma ({{ locale === 'en' ? 'English' : 'Español' }}).
+        </p>
+        <input v-model="transferQuery" class="na-author-search" type="search" placeholder="Buscar autor de destino…" />
+        <p v-if="!transferCandidates.length" class="na-help">No hay otro autor que coincida.</p>
+        <div v-else class="na-author-grid">
+          <button
+            v-for="author in transferCandidates"
+            :key="author.id"
+            type="button"
+            class="na-author-card"
+            :class="{ on: transferTarget?.id === author.id }"
+            :disabled="transferring"
+            @click="transferTarget = author"
+          >
+            <img v-if="author.photoUrl" class="na-author-card-photo" :src="author.photoUrl" alt="" />
+            <span v-else class="na-author-card-photo ph">{{ (author.name || 'A').slice(0, 1) }}</span>
+            <div class="na-author-card-body">
+              <h3>{{ author.name }}</h3>
+              <small>{{ author.email || 'Sin correo' }}</small>
+              <div class="na-author-card-meta">
+                <span class="na-chip">{{ Number(author.postCount || 0).toLocaleString('es') }} notas</span>
+              </div>
+            </div>
+          </button>
+        </div>
+        <div class="na-form-actions" style="margin-top: 14px">
+          <button class="na-btn" type="button" :disabled="transferring" @click="closeTransfer">Cancelar</button>
+          <button class="na-btn solid" type="button" :disabled="!transferTarget || transferring" @click="transferPosts">
+            {{
+              transferring
+                ? 'Transfiriendo…'
+                : transferTarget
+                  ? `Pasar a ${transferTarget.name}`
+                  : 'Elige un autor'
+            }}
+          </button>
+        </div>
+      </div>
+    </div>
+    <div v-if="deleteOpen && selected" class="na-modal" @click.self="closeDelete">
+      <div class="na-modal-card" role="dialog" aria-modal="true" aria-labelledby="na-delete-author-title">
+        <h3 id="na-delete-author-title">¿Eliminar a {{ selected.name }}?</h3>
+        <p>No tiene noticias. Se borra el autor de esta lengua. La cuenta de Music Mundial, si está vinculada, no se borra.</p>
+        <div class="na-form-actions" style="margin-top: 8px">
+          <button type="button" class="na-btn" :disabled="deleting" @click="closeDelete">Cancelar</button>
+          <button type="button" class="na-btn danger" :disabled="deleting" @click="removeAuthor">
+            {{ deleting ? 'Eliminando…' : 'Sí, eliminar autor' }}
           </button>
         </div>
       </div>

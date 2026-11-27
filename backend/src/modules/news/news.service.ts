@@ -492,8 +492,13 @@ export class NewsService {
       if (!scopedAuthorIds.length) {
         return serialize({ page, limit, total: 0, items: [], locale });
       }
-      where.push(`p.post_author IN (${scopedAuthorIds.map(() => '?').join(',')})`);
-      params.push(...scopedAuthorIds);
+      // Sus notas y las que publicó aunque haya cambiado el autor visible.
+      where.push(
+        `(p.post_author IN (${scopedAuthorIds.map(() => '?').join(',')}) OR EXISTS (
+          SELECT 1 FROM wpgn_postmeta own WHERE own.post_id = p.ID AND own.meta_key = '_vmm_created_by' AND own.meta_value = ?
+        ))`,
+      );
+      params.push(...scopedAuthorIds, String(actor?.id || ''));
     } else if (author) {
       where.push('(u.display_name LIKE ? OR u.user_nicename LIKE ? OR u.user_login LIKE ?)');
       params.push(`%${author}%`, `%${author}%`, `%${author}%`);
@@ -607,13 +612,11 @@ export class NewsService {
     });
   }
 
-  async adminAuthors(localeValue?: string, q?: string, actor?: NewsActor) {
+  async adminAuthors(localeValue?: string, q?: string, _actor?: NewsActor) {
     const locale = this.mysql.locale(localeValue);
     try {
       const items = await this.adminAuthorsLocale(locale, q);
-      const scoped = await this.scopedWpAuthorIds(locale, actor);
-      if (!scoped) return serialize(items);
-      return serialize(items.filter((item) => scoped.includes(Number(item.id))));
+      return serialize(items);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.logger.warn(`adminAuthors(${locale}) failed: ${message}`);
@@ -720,6 +723,89 @@ export class NewsService {
       ...profile,
       linkedUserId: linkedUrl.startsWith('vmm:') ? linkedUrl.slice(4) : '',
     });
+  }
+
+  /** Pasa todas las noticias de un autor a otro, en el idioma elegido. */
+  async transferAuthorPosts(fromIdRaw: string, body: { locale?: string; toAuthorId?: string }) {
+    const locale = this.mysql.locale(body.locale);
+    const fromId = Number(fromIdRaw);
+    const toId = Number(body.toAuthorId || 0);
+    if (!Number.isFinite(fromId) || fromId <= 0 || !Number.isFinite(toId) || toId <= 0) {
+      throw new BadRequestException('Elige el autor de destino.');
+    }
+    if (fromId === toId) throw new BadRequestException('Elige un autor distinto.');
+
+    const authors = await this.mysql.query<{ ID: number; user_url: string; display_name: string }>(
+      locale,
+      `SELECT ID, user_url, display_name FROM wpgn_users WHERE ID IN (?, ?)`,
+      [fromId, toId],
+    );
+    const from = authors.find((row) => Number(row.ID) === fromId);
+    const to = authors.find((row) => Number(row.ID) === toId);
+    if (!from || !to) throw new NotFoundException('No encontramos a ese autor.');
+
+    const linked = String(to.user_url || '').startsWith('vmm:') ? String(to.user_url).slice(4) : '';
+    await this.mysql.exec(
+      locale,
+      `UPDATE wpgn_postmeta m
+       JOIN wpgn_posts p ON p.ID = m.post_id
+       SET m.meta_value = ?
+       WHERE p.post_author = ? AND p.post_type = 'post' AND m.meta_key = '_vmm_user_id'`,
+      [linked, fromId],
+    );
+    await this.mysql.exec(
+      locale,
+      `INSERT INTO wpgn_postmeta (post_id, meta_key, meta_value)
+       SELECT p.ID, '_vmm_user_id', ?
+       FROM wpgn_posts p
+       LEFT JOIN wpgn_postmeta m ON m.post_id = p.ID AND m.meta_key = '_vmm_user_id'
+       WHERE p.post_author = ? AND p.post_type = 'post' AND m.meta_id IS NULL`,
+      [linked, fromId],
+    );
+    const moved = await this.mysql.exec(
+      locale,
+      `UPDATE wpgn_posts SET post_author = ? WHERE post_author = ? AND post_type = 'post'`,
+      [toId, fromId],
+    );
+    await this.invalidateHomeCache(locale);
+    this.refreshSitemaps(locale);
+    return {
+      ok: true,
+      moved: moved.affectedRows,
+      toAuthorId: String(toId),
+      toName: to.display_name || '',
+    };
+  }
+
+  /** Borra un autor solo si no tiene noticias en ese idioma. */
+  async deleteAuthor(idRaw: string, localeValue?: string) {
+    const locale = this.mysql.locale(localeValue);
+    const userId = Number(idRaw);
+    if (!Number.isFinite(userId) || userId <= 0) throw new NotFoundException('No encontramos a ese autor.');
+    if (userId === 1) throw new BadRequestException('Ese autor no se puede eliminar.');
+
+    const rows = await this.mysql.query<{ ID: number; user_url: string; display_name: string }>(
+      locale,
+      `SELECT ID, user_url, display_name FROM wpgn_users WHERE ID = ? LIMIT 1`,
+      [userId],
+    );
+    const author = rows[0];
+    if (!author) throw new NotFoundException('No encontramos a ese autor.');
+
+    const counts = await this.mysql.query<{ total: number }>(
+      locale,
+      `SELECT COUNT(*) AS total FROM wpgn_posts WHERE post_author = ? AND post_type = 'post'`,
+      [userId],
+    );
+    if (Number(counts[0]?.total || 0) > 0) {
+      throw new BadRequestException('Este autor todavía tiene noticias. Transfiérelas antes de eliminarlo.');
+    }
+
+    const marker = String(author.user_url || '').startsWith('vmm:') ? String(author.user_url).slice(4) : '';
+    await this.mysql.exec(locale, `DELETE FROM wpgn_usermeta WHERE user_id = ?`, [userId]);
+    await this.mysql.exec(locale, `DELETE FROM wpgn_users WHERE ID = ?`, [userId]);
+    if (marker) await this.maybeDemoteAuthorRole(marker);
+    return { ok: true, id: String(userId), name: author.display_name || '' };
   }
 
   async adminGet(id: string, localeValue?: string, actor?: NewsActor) {
@@ -1851,6 +1937,7 @@ export class NewsService {
     if (Array.isArray(body.attachments)) await this.setAttachments(locale, id, body.attachments);
     await this.setCover(locale, id, body.coverUrl, body.coverCaption, coverAlt);
     await this.setMeta(locale, id, '_vmm_featured', body.featured ? '1' : '');
+    if (!postId && actorId) await this.setMeta(locale, id, '_vmm_created_by', String(actorId));
     const linkedId = String(body.authorUserId || (!keepAuthor ? actorId : '') || '').trim();
     if (linkedId) await this.setMeta(locale, id, '_vmm_user_id', linkedId);
     else if (postId && !keepAuthor) await this.setMeta(locale, id, '_vmm_user_id', '');
@@ -2563,9 +2650,14 @@ export class NewsService {
       );
       authorId = Number(rows[0]?.post_author || 0);
     }
-    if (!scoped.includes(authorId)) {
-      throw new ForbiddenException('Solo puedes editar noticias de tu autor vinculado.');
-    }
+    if (scoped.includes(authorId)) return;
+    const createdBy = await this.mysql.query<{ meta_value: string }>(
+      locale,
+      `SELECT meta_value FROM wpgn_postmeta WHERE post_id = ? AND meta_key = '_vmm_created_by' LIMIT 1`,
+      [postId],
+    );
+    if (String(createdBy[0]?.meta_value || '') === String(actor.id)) return;
+    throw new ForbiddenException('Solo puedes editar noticias de tu autor vinculado.');
   }
 
   private async maybeDemoteAuthorRole(userIdRaw: string) {
@@ -2591,13 +2683,26 @@ export class NewsService {
   private async lockAuthor(body: UpsertNewsPostDto, actor: NewsActor | undefined, isCreate: boolean) {
     if (!this.isFullNewsAdmin(actor)) {
       if (!actor?.id) throw new ForbiddenException('Inicia sesión para publicar.');
-      body.authorUserId = String(actor.id);
       const locale = this.mysql.locale(body.locale);
       const linked = await this.scopedWpAuthorIds(locale, actor);
       if (!linked?.length) {
         throw new ForbiddenException('Tu cuenta no está vinculada a un autor. Pide a un admin que te vincule en Autores.');
       }
+      const requested = Number(body.wpAuthorId || 0);
+      if (requested > 0) {
+        const rows = await this.mysql.query<{ ID: number; user_url: string }>(
+          locale,
+          `SELECT ID, user_url FROM wpgn_users WHERE ID = ? LIMIT 1`,
+          [requested],
+        );
+        if (!rows[0]) throw new BadRequestException('Ese autor no existe.');
+        body.wpAuthorId = requested;
+        const marker = String(rows[0].user_url || '');
+        body.authorUserId = marker.startsWith('vmm:') ? marker.slice(4) : undefined;
+        return;
+      }
       body.wpAuthorId = linked[0];
+      body.authorUserId = String(actor.id);
       return;
     }
     if (isCreate && !String(body.authorUserId || '').trim() && !String(body.wpAuthorId || '').trim()) {

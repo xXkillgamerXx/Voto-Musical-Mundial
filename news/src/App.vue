@@ -31,7 +31,7 @@ import {
   type NewsImageSize,
   type NewsPage,
 } from './lib/news'
-import { ensureLocalePath, localeFromPath, swapLocalePath, withLocale, withPageCacheBuster, type SiteLocale } from './lib/locale'
+import { ensureLocalePath, localeFromPath, swapLocalePath, voteHref, withLocale, withPageCacheBuster, type SiteLocale } from './lib/locale'
 import { trackCurrentPage } from './lib/analytics'
 import { reportMissionPageVisit } from './lib/missionVisit'
 import { applyHomeSeo, applyPrivateSeo } from './lib/seo'
@@ -500,8 +500,10 @@ function noticeTime(item: Record<string, any>) {
 
 function noticeHref(item: Record<string, any>) {
   const url = item?.payload?.url
-  if (typeof url === 'string' && url.trim()) return url
-  return '/vote/notificaciones'
+  if (typeof url === 'string' && url.trim()) {
+    return url.startsWith('/vote') ? voteHref(url, siteLocale.value) : url
+  }
+  return voteHref('/vote/notificaciones', siteLocale.value)
 }
 
 async function loadInbox() {
@@ -865,7 +867,7 @@ onUnmounted(() => {
           <div v-if="noticesOpen" class="pop-panel notices-pop">
             <div class="notice-head">
               <strong>{{ txt('notices') }}</strong>
-              <a href="/vote/notificaciones" @click="noticesOpen = false">{{ txt('seeMore') }}</a>
+              <a :href="voteHref('/vote/notificaciones', siteLocale)" @click="noticesOpen = false">{{ txt('seeMore') }}</a>
             </div>
             <a
               v-for="item in notices.slice(0, 4)"

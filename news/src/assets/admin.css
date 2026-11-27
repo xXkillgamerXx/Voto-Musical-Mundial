@@ -1850,6 +1850,52 @@ html[data-theme='dark'] .na-ok {
   font-weight: 800;
 }
 
+button.na-author-open {
+  cursor: pointer;
+  font: inherit;
+}
+
+button.na-author-open:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.na-author-change {
+  margin-left: auto;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.na-modal-card.na-author-picker {
+  width: min(1080px, calc(100vw - 40px));
+  max-width: 100%;
+}
+
+.na-author-search {
+  width: 100%;
+  min-height: 42px;
+  margin-bottom: 4px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--input);
+  color: var(--ink);
+  font: 600 14px 'DM Sans', sans-serif;
+}
+
+.na-author-bio {
+  display: -webkit-box;
+  margin: 6px 0 0;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .na-cover-drop {
   display: grid;
   gap: 12px;

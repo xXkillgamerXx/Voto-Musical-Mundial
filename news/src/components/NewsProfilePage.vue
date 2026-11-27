@@ -18,7 +18,7 @@ import {
 import { publicMediaUrl } from '../../../src/utils/publicMediaUrl'
 import { countriesFor, countryCode, countryFlag, countryLabel } from '../lib/countries'
 import { t } from '../lib/copy'
-import { withLocale } from '../lib/locale'
+import { voteHref, withLocale } from '../lib/locale'
 
 type FollowedArtist = {
   id?: string
@@ -203,8 +203,9 @@ const favoriteArtists = computed(() => {
 
 const voteProfileHref = computed(() => {
   const username = handle.value
-  if (username) return `/vote/user/${encodeURIComponent(username)}`
-  return loc.value === 'en' ? '/vote/profile' : '/vote/perfil'
+  const lang = loc.value === 'en' ? 'en' : 'es'
+  if (username) return voteHref(`/vote/user/${encodeURIComponent(username)}`, lang)
+  return voteHref(loc.value === 'en' ? '/vote/profile' : '/vote/perfil', lang)
 })
 
 const txt = (key: Parameters<typeof t>[1]) => t(loc.value, key)
@@ -214,9 +215,10 @@ const voteArtistHref = (artist: FollowedArtist) => {
     loc.value === 'en'
       ? artist.artistSlugEn || artist.artistSlug || artist.artistId || ''
       : artist.artistSlug || artist.artistId || ''
-  if (!slug) return '/vote/'
+  const lang = loc.value === 'en' ? 'en' : 'es'
+  if (!slug) return voteHref('/vote/', lang)
   const prefix = loc.value === 'en' ? 'artist' : 'artista'
-  return `/vote/${prefix}/${encodeURIComponent(String(slug))}`
+  return voteHref(`/vote/${prefix}/${encodeURIComponent(String(slug))}`, lang)
 }
 
 const artistTitle = (artist: FollowedArtist) => artist.artistName || artist.name || 'Artist'

@@ -97,6 +97,26 @@ export class NewsAdminController {
     return this.news.adminUpdateAuthor(id, body);
   }
 
+  @Post('authors/:id/transfer-posts')
+  transferAuthorPosts(
+    @CurrentUser() user: NewsActor,
+    @Param('id') id: string,
+    @Body() body: { locale?: string; toAuthorId?: string },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.transferAuthorPosts(id, body);
+  }
+
+  @Delete('authors/:id')
+  deleteAuthor(
+    @CurrentUser() user: NewsActor,
+    @Param('id') id: string,
+    @Query('locale') locale?: string,
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.deleteAuthor(id, locale);
+  }
+
   @Get('tags')
   tags(@Query('locale') locale?: string, @Query('q') q?: string) {
     return this.news.adminTags(locale, q);

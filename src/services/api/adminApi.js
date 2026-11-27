@@ -313,6 +313,10 @@ export const getAdminNewsAuthors = (locale = 'es', q = '') => {
 }
 export const updateAdminNewsAuthor = (id, body) =>
   adminRequest(`/news/authors/${encodeURIComponent(id)}`, { method: 'PATCH', body })
+export const transferAdminNewsAuthorPosts = (id, body) =>
+  adminRequest(`/news/authors/${encodeURIComponent(id)}/transfer-posts`, { method: 'POST', body })
+export const deleteAdminNewsAuthor = (id, locale = 'es') =>
+  adminRequest(`/news/authors/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`, { method: 'DELETE' })
 export const getAdminNewsTagProfile = (id, locale = 'es') =>
   adminRequest(`/news/tags/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`)
 export const updateAdminNewsTag = (id, body) =>

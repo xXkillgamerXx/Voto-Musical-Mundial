@@ -29,6 +29,14 @@ export const withLocale = (path: string, locale: SiteLocale = localeFromPath()) 
   return withPageCacheBuster(prefixed)
 }
 
+// Enlaces de noticias hacia la app de votos: siempre llevan ?lang= para que el idioma
+// del voto coincida con el de la noticia (el voto usa su idioma guardado si no lo recibe).
+export const voteHref = (path: string, locale: SiteLocale = localeFromPath()) => {
+  const url = new URL(path, 'https://www.musicmundial.com')
+  url.searchParams.set('lang', locale === 'es' ? 'es' : 'en')
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
 export const ensureLocalePath = () => {
   const parts = window.location.pathname.split('/').filter(Boolean)
   if (parts[0] !== 'en') return false
