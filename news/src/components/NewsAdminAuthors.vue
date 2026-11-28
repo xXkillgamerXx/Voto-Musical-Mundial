@@ -12,24 +12,16 @@ import {
 } from '../../../src/services/api/adminApi'
 import { writeAuthorPreview } from '../lib/authorPreview'
 import { compressImageFile } from '../lib/compressImage'
-
-type AuthorSocials = {
-  x?: string
-  instagram?: string
-  tiktok?: string
-  youtube?: string
-  facebook?: string
-  linkedin?: string
-}
-
-const emptySocials = (): Required<AuthorSocials> => ({
-  x: '',
-  instagram: '',
-  tiktok: '',
-  youtube: '',
-  facebook: '',
-  linkedin: '',
-})
+import {
+  getSocialIconPath,
+  getSocialPreset,
+  SOCIAL_ICON_PRESETS,
+  socialItemsFromPayload,
+  socialItemsToPayload,
+  type AuthorSocialItem,
+  type AuthorSocialsPayload,
+  type SocialIconKey,
+} from '../lib/socialIcons'
 
 type Author = {
   id: string
@@ -39,7 +31,7 @@ type Author = {
   bio?: string
   photoUrl?: string
   website?: string
-  socials?: AuthorSocials
+  socials?: AuthorSocialsPayload
   postCount?: number
   href?: string
   linkedUserId?: string
@@ -65,7 +57,22 @@ const selected = ref<Author | null>(null)
 const creating = ref(false)
 const copyingLocale = ref(false)
 const copiedTargetLocale = ref<'es' | 'en' | null>(null)
-const form = ref({ name: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socials: emptySocials() })
+const form = ref({
+  name: '',
+  bio: '',
+  website: '',
+  photoUrl: '',
+  linkedUserId: '',
+  socialItems: [] as AuthorSocialItem[],
+})
+const socialModalOpen = ref(false)
+const socialEditIndex = ref<number | null>(null)
+const socialDraft = ref<{ icon: SocialIconKey; label: string; url: string }>({
+  icon: 'instagram',
+  label: 'Instagram',
+  url: '',
+})
+const socialDraftError = ref('')
 const linkedAccount = ref<Account | null>(null)
 const vmmModalOpen = ref(false)
 const userQuery = ref('')
@@ -118,6 +125,7 @@ const setLocale = (next: 'es' | 'en') => {
   locale.value = next
   selected.value = null
   closeVmmModal()
+  closeSocialModal()
   closeTransfer()
   closeDelete()
   listNotice.value = ''
@@ -130,20 +138,14 @@ const pick = (author: Author) => {
   notice.value = ''
   copiedTargetLocale.value = null
   closeVmmModal()
+  closeSocialModal()
   form.value = {
     name: author.name || '',
     bio: author.bio || '',
     website: author.website || '',
     photoUrl: author.photoUrl || '',
     linkedUserId: author.linkedUserId || '',
-    socials: {
-      x: author.socials?.x || '',
-      instagram: author.socials?.instagram || '',
-      tiktok: author.socials?.tiktok || '',
-      youtube: author.socials?.youtube || '',
-      facebook: author.socials?.facebook || '',
-      linkedin: author.socials?.linkedin || '',
-    },
+    socialItems: socialItemsFromPayload(author.socials),
   }
   linkedAccount.value = author.linkedUserId
     ? { id: author.linkedUserId, displayName: `Cuenta ${author.linkedUserId}` }
@@ -155,6 +157,7 @@ const closeEditor = () => {
   creating.value = false
   copiedTargetLocale.value = null
   closeVmmModal()
+  closeSocialModal()
   closeTransfer()
   closeDelete()
 }
@@ -167,10 +170,71 @@ const openCreate = () => {
   errorMessage.value = ''
   listNotice.value = ''
   closeVmmModal()
+  closeSocialModal()
   closeTransfer()
   closeDelete()
-  form.value = { name: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socials: emptySocials() }
+  form.value = { name: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socialItems: [] }
   linkedAccount.value = null
+}
+
+const openAddSocial = () => {
+  socialEditIndex.value = null
+  socialDraftError.value = ''
+  socialDraft.value = { icon: 'instagram', label: 'Instagram', url: '' }
+  socialModalOpen.value = true
+}
+
+const openEditSocial = (index: number) => {
+  const item = form.value.socialItems[index]
+  if (!item) return
+  socialEditIndex.value = index
+  socialDraftError.value = ''
+  socialDraft.value = { icon: item.icon, label: item.label, url: item.url }
+  socialModalOpen.value = true
+}
+
+const closeSocialModal = () => {
+  socialModalOpen.value = false
+  socialEditIndex.value = null
+  socialDraftError.value = ''
+}
+
+const pickSocialIcon = (key: SocialIconKey) => {
+  const prevPreset = getSocialPreset(socialDraft.value.icon)
+  const nextPreset = getSocialPreset(key)
+  const currentLabel = socialDraft.value.label.trim()
+  const shouldUpdateLabel = !currentLabel || currentLabel === prevPreset.label || currentLabel === 'X'
+  socialDraft.value.icon = key
+  if (shouldUpdateLabel) socialDraft.value.label = nextPreset.key === 'x' ? 'X' : nextPreset.label
+}
+
+const confirmSocialModal = () => {
+  let url = socialDraft.value.url.trim()
+  if (!url) {
+    socialDraftError.value = 'Pega el enlace de la red social.'
+    return
+  }
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`
+  try {
+    const parsed = new URL(url)
+    if (!parsed.hostname || !parsed.hostname.includes('.')) throw new Error('invalid')
+  } catch {
+    socialDraftError.value = 'Escribe una URL válida (por ejemplo https://instagram.com/usuario).'
+    return
+  }
+  const preset = getSocialPreset(socialDraft.value.icon)
+  const label = socialDraft.value.label.trim().slice(0, 40) || (preset.key === 'x' ? 'X' : preset.label)
+  const nextItem: AuthorSocialItem = { icon: preset.key, label, url }
+  if (socialEditIndex.value !== null && form.value.socialItems[socialEditIndex.value]) {
+    form.value.socialItems.splice(socialEditIndex.value, 1, nextItem)
+  } else {
+    form.value.socialItems.push(nextItem)
+  }
+  closeSocialModal()
+}
+
+const removeSocial = (index: number) => {
+  form.value.socialItems.splice(index, 1)
 }
 
 const createAuthor = async () => {
@@ -189,7 +253,7 @@ const createAuthor = async () => {
       bio: form.value.bio,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
-      socials: form.value.socials,
+      socials: socialItemsToPayload(form.value.socialItems),
       linkedUserId: form.value.linkedUserId || null,
     })
     creating.value = false
@@ -219,7 +283,7 @@ const copyToOtherLocale = async () => {
       bio: form.value.bio,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
-      socials: form.value.socials,
+      socials: socialItemsToPayload(form.value.socialItems),
       linkedUserId: form.value.linkedUserId || null,
     })
     const result = await copyAdminNewsAuthorToLocale(selected.value.id, {
@@ -400,7 +464,7 @@ const save = async () => {
       bio: form.value.bio,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
-      socials: form.value.socials,
+      socials: socialItemsToPayload(form.value.socialItems),
       linkedUserId: form.value.linkedUserId || null,
     })
     notice.value = 'Autor actualizado.'
@@ -532,32 +596,29 @@ onUnmounted(() => {
       <div class="na-authors-section">
         <div class="na-authors-section-head">
           <strong>Redes sociales</strong>
+          <button class="na-btn solid" type="button" @click="openAddSocial">+ Agregar red social</button>
         </div>
-        <p class="na-help">Se muestran en el perfil del autor. Pega la URL completa (https://…).</p>
-        <label class="na-field">
-          <span>X (Twitter)</span>
-          <input v-model="form.socials.x" type="url" maxlength="300" placeholder="https://x.com/usuario" />
-        </label>
-        <label class="na-field">
-          <span>Instagram</span>
-          <input v-model="form.socials.instagram" type="url" maxlength="300" placeholder="https://instagram.com/usuario" />
-        </label>
-        <label class="na-field">
-          <span>TikTok</span>
-          <input v-model="form.socials.tiktok" type="url" maxlength="300" placeholder="https://tiktok.com/@usuario" />
-        </label>
-        <label class="na-field">
-          <span>YouTube</span>
-          <input v-model="form.socials.youtube" type="url" maxlength="300" placeholder="https://youtube.com/@canal" />
-        </label>
-        <label class="na-field">
-          <span>Facebook</span>
-          <input v-model="form.socials.facebook" type="url" maxlength="300" placeholder="https://facebook.com/pagina" />
-        </label>
-        <label class="na-field">
-          <span>LinkedIn</span>
-          <input v-model="form.socials.linkedin" type="url" maxlength="300" placeholder="https://linkedin.com/in/usuario" />
-        </label>
+        <p class="na-help">Se muestran con su icono en la página pública del autor.</p>
+        <p v-if="!form.socialItems.length" class="na-help">
+          Aún no hay redes sociales. Pulsa “+ Agregar red social” para añadir una.
+        </p>
+        <ul v-else class="na-social-list">
+          <li v-for="(item, index) in form.socialItems" :key="`${item.icon}-${index}`" class="na-social-row">
+            <span class="na-social-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="currentColor" :d="getSocialIconPath(item.icon)" />
+              </svg>
+            </span>
+            <div class="na-social-copy">
+              <b>{{ item.label }}</b>
+              <small>{{ item.url }}</small>
+            </div>
+            <div class="na-social-btns">
+              <button class="na-btn" type="button" @click="openEditSocial(index)">Editar</button>
+              <button class="na-btn danger" type="button" @click="removeSocial(index)">Quitar</button>
+            </div>
+          </li>
+        </ul>
       </div>
 
       <div class="na-authors-section na-authors-vmm">
@@ -713,31 +774,28 @@ onUnmounted(() => {
       <div class="na-authors-section">
         <div class="na-authors-section-head">
           <strong>Redes sociales (opcional)</strong>
+          <button class="na-btn solid" type="button" @click="openAddSocial">+ Agregar red social</button>
         </div>
-        <label class="na-field">
-          <span>X (Twitter)</span>
-          <input v-model="form.socials.x" type="url" maxlength="300" placeholder="https://x.com/usuario" />
-        </label>
-        <label class="na-field">
-          <span>Instagram</span>
-          <input v-model="form.socials.instagram" type="url" maxlength="300" placeholder="https://instagram.com/usuario" />
-        </label>
-        <label class="na-field">
-          <span>TikTok</span>
-          <input v-model="form.socials.tiktok" type="url" maxlength="300" placeholder="https://tiktok.com/@usuario" />
-        </label>
-        <label class="na-field">
-          <span>YouTube</span>
-          <input v-model="form.socials.youtube" type="url" maxlength="300" placeholder="https://youtube.com/@canal" />
-        </label>
-        <label class="na-field">
-          <span>Facebook</span>
-          <input v-model="form.socials.facebook" type="url" maxlength="300" placeholder="https://facebook.com/pagina" />
-        </label>
-        <label class="na-field">
-          <span>LinkedIn</span>
-          <input v-model="form.socials.linkedin" type="url" maxlength="300" placeholder="https://linkedin.com/in/usuario" />
-        </label>
+        <p v-if="!form.socialItems.length" class="na-help">
+          Aún no hay redes sociales. Pulsa “+ Agregar red social” para añadir una.
+        </p>
+        <ul v-else class="na-social-list">
+          <li v-for="(item, index) in form.socialItems" :key="`${item.icon}-${index}`" class="na-social-row">
+            <span class="na-social-icon">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="currentColor" :d="getSocialIconPath(item.icon)" />
+              </svg>
+            </span>
+            <div class="na-social-copy">
+              <b>{{ item.label }}</b>
+              <small>{{ item.url }}</small>
+            </div>
+            <div class="na-social-btns">
+              <button class="na-btn" type="button" @click="openEditSocial(index)">Editar</button>
+              <button class="na-btn danger" type="button" @click="removeSocial(index)">Quitar</button>
+            </div>
+          </li>
+        </ul>
       </div>
 
       <div class="na-authors-section na-authors-vmm">
@@ -846,6 +904,54 @@ onUnmounted(() => {
         </div>
       </div>
     </div>
+    <div v-if="socialModalOpen" class="na-modal" @click.self="closeSocialModal">
+      <div class="na-modal-card na-social-modal" role="dialog" aria-modal="true" aria-labelledby="na-social-title">
+        <div class="na-modal-head">
+          <h2 id="na-social-title">{{ socialEditIndex !== null ? 'Editar red social' : 'Agregar red social' }}</h2>
+          <button class="na-modal-close" type="button" aria-label="Cerrar" @click="closeSocialModal">×</button>
+        </div>
+        <div class="na-social-picker-wrap">
+          <span class="na-social-picker-label">Elige el icono</span>
+          <div class="na-social-picker" role="radiogroup" aria-label="Icono de red social">
+            <button
+              v-for="preset in SOCIAL_ICON_PRESETS"
+              :key="preset.key"
+              type="button"
+              class="na-social-pick"
+              :class="{ on: socialDraft.icon === preset.key }"
+              @click="pickSocialIcon(preset.key)"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="currentColor" :d="preset.path" />
+              </svg>
+              <span>{{ preset.key === 'x' ? 'X' : preset.label }}</span>
+            </button>
+          </div>
+        </div>
+        <label class="na-field">
+          <span>Nombre visible</span>
+          <input v-model="socialDraft.label" type="text" maxlength="40" placeholder="Ej. Instagram" />
+        </label>
+        <label class="na-field">
+          <span>Enlace (URL)</span>
+          <input
+            v-model="socialDraft.url"
+            type="url"
+            maxlength="300"
+            :placeholder="getSocialPreset(socialDraft.icon).placeholder"
+            @keydown.enter.prevent="confirmSocialModal"
+          />
+        </label>
+        <p v-if="socialDraftError" class="na-error">{{ socialDraftError }}</p>
+        <div class="na-form-actions" style="margin-top: 8px">
+          <button class="na-btn" type="button" @click="closeSocialModal">Cancelar</button>
+          <button class="na-btn solid" type="button" @click="confirmSocialModal">
+            {{ socialEditIndex !== null ? 'Guardar cambio' : 'Agregar red' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <div v-if="deleteOpen && selected" class="na-modal" @click.self="closeDelete">
       <div class="na-modal-card" role="dialog" aria-modal="true" aria-labelledby="na-delete-author-title">
         <h3 id="na-delete-author-title">¿Eliminar a {{ selected.name }}?</h3>
@@ -860,3 +966,111 @@ onUnmounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.na-social-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.na-social-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--input);
+}
+.na-social-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.na-social-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.na-social-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+.na-social-copy b {
+  font-size: 13px;
+  color: var(--ink);
+}
+.na-social-copy small {
+  font-size: 12px;
+  color: var(--sub);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.na-social-btns {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.na-social-modal {
+  width: min(560px, 100%);
+  display: grid;
+  gap: 14px;
+}
+.na-social-picker-wrap {
+  display: grid;
+  gap: 8px;
+}
+.na-social-picker-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--sub);
+}
+.na-social-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.na-social-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--input);
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.na-social-pick svg {
+  width: 18px;
+  height: 18px;
+}
+.na-social-pick:hover {
+  border-color: var(--blue);
+}
+.na-social-pick.on {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 16%, var(--card));
+  color: var(--blue);
+}
+@media (max-width: 560px) {
+  .na-social-picker {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+</style>

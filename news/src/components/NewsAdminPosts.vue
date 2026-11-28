@@ -2,7 +2,7 @@
 import { inject, onMounted, ref, type Ref, watch } from 'vue'
 import { deleteAdminNewsPost, getAdminNewsPosts, restoreAdminNewsPost } from '../../../src/services/api/adminApi'
 import type { AuthorPreview } from '../lib/authorPreview'
-
+type CommentsMode = 'open' | 'moderated' | 'disabled'
 type Post = {
   id: string
   slug: string
@@ -15,9 +15,12 @@ type Post = {
   href?: string
   locale?: string
   authorName?: string
+  commentCount?: number
+  commentsMode?: CommentsMode
 }
 
 const authorPreview = inject<Ref<AuthorPreview | null>>('authorPreview', ref(null))
+const isAuthorView = inject<Ref<boolean>>('isAuthorView', ref(false))
 const posts = ref<Post[]>([])
 const total = ref(0)
 const page = ref(1)
@@ -47,7 +50,14 @@ const statusLabel = (status?: string) => {
   return ''
 }
 
+const commentsModeBadge = (mode?: CommentsMode) => {
+  if (mode === 'moderated') return 'Comentarios: Con aprobación'
+  if (mode === 'disabled') return 'Comentarios: Desactivados'
+  return ''
+}
+
 const editHref = (post: Post) => `/es/admin/noticias/${locale.value === 'en' ? 'en/' : ''}${post.id}`
+const commentsHref = (post: Post) => `${editHref(post)}/comentarios`
 
 const pages = () => Math.max(1, Math.ceil(total.value / limit))
 
@@ -226,6 +236,9 @@ onMounted(() => {
           <div class="na-news-meta">
             <span class="na-chip cat">{{ post.category || 'Noticias' }}</span>
             <span v-if="statusLabel(post.status)" class="na-chip draft">{{ statusLabel(post.status) }}</span>
+            <span v-if="!isAuthorView && commentsModeBadge(post.commentsMode)" class="na-chip draft">
+              {{ commentsModeBadge(post.commentsMode) }}
+            </span>
             <time>{{ formatDate(post.publishedAt) }}</time>
             <span v-if="post.authorName" class="na-news-by">Publicó {{ post.authorName }}</span>
           </div>
@@ -236,6 +249,13 @@ onMounted(() => {
         </div>
         <div class="na-news-actions">
           <a class="na-btn solid" :href="editHref(post)">Editar</a>
+          <a
+            v-if="!isAuthorView && post.status !== 'trash'"
+            class="na-btn"
+            :href="commentsHref(post)"
+          >
+            Comentarios{{ post.commentCount ? ` (${post.commentCount})` : '' }}
+          </a>
           <a v-if="post.status !== 'trash'" class="na-btn" :href="post.href || (locale === 'es' ? `/es/${post.slug}` : `/${post.slug}`)" target="_blank">Ver</a>
           <button v-if="post.status === 'trash'" class="na-btn" type="button" :disabled="busyId === post.id" @click="restorePost(post)">Restaurar</button>
           <button v-else class="na-btn" type="button" :disabled="busyId === post.id" @click="removePost(post)">Eliminar</button>

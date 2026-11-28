@@ -210,6 +210,12 @@ const LEGACY_RESERVED = new Set([
   'foro',
 ]);
 
+type AuthorSocialItem = {
+  icon: string;
+  label: string;
+  url: string;
+};
+
 type AuthorSocials = {
   x?: string;
   instagram?: string;
@@ -217,9 +223,10 @@ type AuthorSocials = {
   youtube?: string;
   facebook?: string;
   linkedin?: string;
+  items?: AuthorSocialItem[];
 };
 
-const AUTHOR_SOCIAL_KEYS: Array<keyof AuthorSocials> = [
+const AUTHOR_SOCIAL_KEYS: Array<'x' | 'instagram' | 'tiktok' | 'youtube' | 'facebook' | 'linkedin'> = [
   'x',
   'instagram',
   'tiktok',
@@ -227,6 +234,25 @@ const AUTHOR_SOCIAL_KEYS: Array<keyof AuthorSocials> = [
   'facebook',
   'linkedin',
 ];
+
+const AUTHOR_SOCIAL_ICONS = new Set([
+  'x',
+  'instagram',
+  'tiktok',
+  'youtube',
+  'facebook',
+  'linkedin',
+  'threads',
+  'bluesky',
+  'spotify',
+  'twitch',
+  'discord',
+  'telegram',
+  'whatsapp',
+  'pinterest',
+  'snapchat',
+  'web',
+]);
 
 const sanitizeSocialUrl = (raw?: unknown) => {
   const value = String(raw || '').trim().slice(0, 300);
@@ -241,6 +267,20 @@ const normalizeAuthorSocials = (input?: Record<string, unknown> | null): AuthorS
   for (const key of AUTHOR_SOCIAL_KEYS) {
     const clean = sanitizeSocialUrl(input[key]);
     if (clean) out[key] = clean;
+  }
+  if (Array.isArray(input.items)) {
+    const items: AuthorSocialItem[] = [];
+    for (const entry of input.items.slice(0, 20)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rec = entry as Record<string, unknown>;
+      const url = sanitizeSocialUrl(rec.url);
+      if (!url) continue;
+      const rawIcon = String(rec.icon || 'web').trim().toLowerCase();
+      const icon = AUTHOR_SOCIAL_ICONS.has(rawIcon) ? rawIcon : 'web';
+      const label = String(rec.label || '').trim().slice(0, 40) || icon;
+      items.push({ icon, label, url });
+    }
+    if (items.length) out.items = items;
   }
   return out;
 };
@@ -489,7 +529,7 @@ export class NewsService {
     return {
       ...card,
       authorBio: author?.bio || '',
-      authorPhotoUrl: card.authorPhotoUrl || author?.photoUrl || '',
+      authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
       authorPostCount: author?.postCount || 0,
       content: post.post_content || '',
       videos: youtubeVideoIds(post.post_content || ''),
@@ -1731,33 +1771,85 @@ export class NewsService {
     });
   }
 
-  async adminListComments(id: string, localeValue?: string, statusFilter?: string) {
+  async adminListComments(
+    id: string,
+    localeValue?: string,
+    statusFilter?: string,
+    pageValue = 1,
+    limitValue = 200,
+  ) {
     const locale = this.mysql.locale(localeValue);
     const postId = await this.requirePostId(locale, id);
     await this.ensureCommentsTable(locale);
-    const [commentsMode, allItems] = await Promise.all([
-      this.getPostCommentsMode(locale, postId),
-      this.commentsFor(locale, postId, '', { includeAll: true }),
-    ]);
-    const counts = {
-      all: allItems.length,
-      pending: 0,
-      approved: 0,
-      rejected: 0,
-    };
-    for (const item of allItems) {
-      if (item.status === 'pending') counts.pending += 1;
-      else if (item.status === 'rejected') counts.rejected += 1;
-      else counts.approved += 1;
-    }
+    const limit = Math.min(200, Math.max(1, Math.floor(Number(limitValue) || 200)));
+    const page = Math.max(1, Math.floor(Number(pageValue) || 1));
     const filter = String(statusFilter || 'all').trim().toLowerCase();
-    const items =
-      filter === 'pending' || filter === 'approved' || filter === 'rejected'
-        ? allItems.filter((item) => item.status === filter)
-        : allItems;
-    return serialize({ items, commentsMode, counts });
+    const onlyStatus = filter === 'pending' || filter === 'approved' || filter === 'rejected';
+    const statusSql = onlyStatus ? `AND COALESCE(c.status, 'approved') = ?` : '';
+    const statusParams: unknown[] = onlyStatus ? [filter] : [];
+    const [commentsMode, countRows, totalRows, rows] = await Promise.all([
+      this.getPostCommentsMode(locale, postId),
+      this.mysql.query<{ status: string | null; total: number | string }>(
+        locale,
+        `SELECT COALESCE(status, 'approved') AS status, COUNT(*) AS total
+         FROM vmm_comments WHERE post_id = ? GROUP BY COALESCE(status, 'approved')`,
+        [postId],
+      ),
+      this.mysql.query<{ total: number | string }>(
+        locale,
+        `SELECT COUNT(*) AS total FROM vmm_comments c WHERE c.post_id = ? ${statusSql}`,
+        [postId, ...statusParams],
+      ),
+      this.mysql.query<NewsCommentRow>(
+        locale,
+        `SELECT c.id, c.post_id, c.parent_id, c.user_id, c.author_name, c.author_username, c.author_photo,
+                c.body, c.gif, c.status, c.created_at
+         FROM vmm_comments c
+         WHERE c.post_id = ? ${statusSql}
+         ORDER BY c.created_at DESC, c.id DESC
+         LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
+        [postId, ...statusParams],
+      ),
+    ]);
+    const counts = { all: 0, pending: 0, approved: 0, rejected: 0 };
+    for (const row of countRows) {
+      const key = normalizeNewsCommentStatus(row.status);
+      const n = Number(row.total || 0);
+      counts[key] += n;
+      counts.all += n;
+    }
+    const total = Number(totalRows[0]?.total || 0);
+    const parseGif = (value: NewsCommentRow['gif']) => {
+      if (!value) return null;
+      if (typeof value === 'object') return value;
+      try {
+        return JSON.parse(String(value));
+      } catch {
+        return null;
+      }
+    };
+    const items = rows.map((row) => ({
+      id: String(row.id),
+      postId: String(row.post_id),
+      parentId: row.parent_id ? String(row.parent_id) : null,
+      authorName: row.author_name || 'Usuario',
+      authorUsername: row.author_username || '',
+      authorPhotoUrl: row.author_photo || '',
+      body: row.body || '',
+      gif: parseGif(row.gif),
+      status: normalizeNewsCommentStatus(row.status),
+      createdAt: row.created_at,
+    }));
+    return serialize({
+      items,
+      commentsMode,
+      counts,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    });
   }
-
   async adminSetPostCommentsMode(id: string, localeValue?: string, mode?: string) {
     const locale = this.mysql.locale(localeValue);
     const postId = await this.requirePostId(locale, id);
@@ -1783,6 +1875,53 @@ export class NewsService {
     await this.mysql.exec(locale, `UPDATE vmm_comments SET status = ? WHERE id = ?`, [nextStatus, commentId]);
     await this.syncCommentCount(locale, Number(rows[0].post_id));
     return serialize({ ok: true, id: String(commentId), status: nextStatus });
+  }
+
+  async adminHideAllPostComments(id: string, localeValue?: string) {
+    const locale = this.mysql.locale(localeValue);
+    const postId = await this.requirePostId(locale, id);
+    await this.ensureCommentsTable(locale);
+    const result = await this.mysql.exec(
+      locale,
+      `UPDATE vmm_comments SET status = 'rejected' WHERE post_id = ? AND COALESCE(status, 'approved') <> 'rejected'`,
+      [postId],
+    );
+    await this.syncCommentCount(locale, postId);
+    return serialize({ ok: true, postId: String(postId), hidden: result.affectedRows });
+  }
+
+  async adminBulkModerateComments(input: { locale?: string; ids?: unknown[]; action?: string }) {
+    const locale = this.mysql.locale(input.locale);
+    await this.ensureCommentsTable(locale);
+    const action = String(input.action || '').trim().toLowerCase();
+    if (!['approve', 'reject', 'delete'].includes(action)) throw new BadRequestException('Acción no válida.');
+    const ids = Array.from(
+      new Set(
+        (Array.isArray(input.ids) ? input.ids : [])
+          .map((value) => Number(value))
+          .filter((value) => Number.isFinite(value) && value > 0),
+      ),
+    ).slice(0, 200);
+    if (!ids.length) throw new BadRequestException('Selecciona al menos un comentario.');
+    const placeholders = ids.map(() => '?').join(',');
+    const postRows = await this.mysql.query<{ post_id: number }>(
+      locale,
+      `SELECT DISTINCT post_id FROM vmm_comments WHERE id IN (${placeholders})`,
+      ids,
+    );
+    if (action === 'delete') {
+      await this.mysql.exec(locale, `DELETE FROM vmm_comments WHERE id IN (${placeholders})`, ids);
+    } else {
+      const nextStatus: NewsCommentStatus = action === 'approve' ? 'approved' : 'rejected';
+      await this.mysql.exec(locale, `UPDATE vmm_comments SET status = ? WHERE id IN (${placeholders})`, [
+        nextStatus,
+        ...ids,
+      ]);
+    }
+    for (const row of postRows) {
+      await this.syncCommentCount(locale, Number(row.post_id));
+    }
+    return serialize({ ok: true, action, processed: ids.length });
   }
 
   async createComment(
@@ -2271,9 +2410,21 @@ export class NewsService {
     await this.setCover(locale, id, body.coverUrl, body.coverCaption, coverAlt);
     await this.setMeta(locale, id, '_vmm_featured', body.featured ? '1' : '');
     if (!postId && actorId) await this.setMeta(locale, id, '_vmm_created_by', String(actorId));
-    const linkedId = String(body.authorUserId || (!keepAuthor ? actorId : '') || '').trim();
+    const explicitWpAuthor = Number(body.wpAuthorId || 0) > 0;
+    let linkedId = String(body.authorUserId || '').trim();
+    if (!linkedId && explicitWpAuthor) {
+      const wpRow = await this.mysql.query<{ user_url: string }>(
+        locale,
+        `SELECT user_url FROM wpgn_users WHERE ID = ? LIMIT 1`,
+        [authorWpId],
+      );
+      const url = String(wpRow[0]?.user_url || '').trim();
+      if (url.startsWith('vmm:')) linkedId = url.slice(4).trim();
+    } else if (!linkedId && !keepAuthor) {
+      linkedId = String(actorId || '').trim();
+    }
     if (linkedId) await this.setMeta(locale, id, '_vmm_user_id', linkedId);
-    else if (postId && !keepAuthor) await this.setMeta(locale, id, '_vmm_user_id', '');
+    else if (!keepAuthor) await this.setMeta(locale, id, '_vmm_user_id', '');
     if (body.altSlug !== undefined || body.altPostId !== undefined) {
       await this.linkAlternate(locale, id, slug, body);
     }
@@ -2391,7 +2542,7 @@ export class NewsService {
       // Listas/SEO pueden usar excerpt con fallback; el h2 de artículo solo si hay dek manual.
       dek,
       authorBio: author?.bio || '',
-      authorPhotoUrl: card.authorPhotoUrl || author?.photoUrl || '',
+      authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
       authorPostCount: author?.postCount || 0,
       content: ensureImageAlts(
         ensureImageLayout(expandNewsEmbeds(sanitizeNewsHtml(post.post_content))),
@@ -2484,19 +2635,19 @@ export class NewsService {
   }
 
   private async resolveAuthor(locale: NewsLocale, body: UpsertNewsPostDto, actorId?: bigint) {
-    const userId = String(body.authorUserId || actorId || '').trim();
     const wpAuthorId = Number(body.wpAuthorId || 0);
+    if (wpAuthorId > 0) {
+      const rows = await this.mysql.query<{ ID: number }>(locale, `SELECT ID FROM wpgn_users WHERE ID = ? LIMIT 1`, [wpAuthorId]);
+      if (rows[0]) return Number(rows[0].ID);
+    }
+    const userId = String(body.authorUserId || actorId || '').trim();
     if (userId) {
       const user = await this.prisma.user.findUnique({
         where: { id: BigInt(userId) },
         select: { id: true, username: true, email: true, displayName: true },
       });
       if (!user) throw new BadRequestException('La cuenta a vincular no existe.');
-      return this.upsertWpUser(locale, user, wpAuthorId || undefined);
-    }
-    if (wpAuthorId > 0) {
-      const rows = await this.mysql.query<{ ID: number }>(locale, `SELECT ID FROM wpgn_users WHERE ID = ? LIMIT 1`, [wpAuthorId]);
-      if (rows[0]) return Number(rows[0].ID);
+      return this.upsertWpUser(locale, user);
     }
     const fallback = await this.mysql.query<{ ID: number }>(locale, `SELECT ID FROM wpgn_users ORDER BY ID ASC LIMIT 1`);
     return Number(fallback[0]?.ID || 1);
@@ -3610,7 +3761,15 @@ export class NewsService {
   }
 
   private async withAuthors<
-    T extends { id: string; authorName: string; locale?: string; authorHref?: string; authorPhotoUrl?: string },
+    T extends {
+      id: string;
+      wpAuthorId?: string;
+      authorName: string;
+      authorSlug?: string;
+      locale?: string;
+      authorHref?: string;
+      authorPhotoUrl?: string;
+    },
   >(locale: NewsLocale, items: T[]) {
     if (!items.length) return items;
     const ids = items.map((item) => Number(item.id)).filter((id) => id > 0);
@@ -3633,13 +3792,15 @@ export class NewsService {
       const user = linked ? byUser.get(linked) : null;
       if (!user) return item;
       const username = String(user.username || '').trim();
+      const hasEditorialAuthor = Boolean(item.wpAuthorId && item.authorSlug);
       return {
         ...item,
         authorUserId: linked,
-        authorName: user.displayName || user.username || item.authorName,
+        // Preserve the editorial WordPress author name when present so editing as admin never overwrites the byline.
+        authorName: hasEditorialAuthor ? item.authorName : user.displayName || user.username || item.authorName,
         authorUsername: username || undefined,
         authorEmail: user.email || undefined,
-        authorPhotoUrl: user.photoUrl || item.authorPhotoUrl,
+        authorPhotoUrl: hasEditorialAuthor ? item.authorPhotoUrl || user.photoUrl || undefined : user.photoUrl || item.authorPhotoUrl,
         authorHref:
           item.authorHref ||
           (username ? publicHref((item.locale || locale) as NewsLocale, `user/${username}`) : undefined),

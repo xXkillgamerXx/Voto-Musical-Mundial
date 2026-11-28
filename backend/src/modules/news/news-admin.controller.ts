@@ -211,9 +211,11 @@ export class NewsAdminController {
     @Param('id') id: string,
     @Query('locale') locale?: string,
     @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
   ) {
     this.assertFullAdmin(user);
-    return this.news.adminListComments(id, locale, status);
+    return this.news.adminListComments(id, locale, status, Number(page || 1), Number(limit || 200));
   }
 
   @Patch('posts/:id/comments-mode')
@@ -224,6 +226,25 @@ export class NewsAdminController {
   ) {
     this.assertFullAdmin(user);
     return this.news.adminSetPostCommentsMode(id, body?.locale, body?.commentsMode);
+  }
+
+  @Post('posts/:id/comments/hide-all')
+  hideAllPostComments(
+    @CurrentUser() user: NewsActor,
+    @Param('id') id: string,
+    @Body() body?: { locale?: string },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminHideAllPostComments(id, body?.locale);
+  }
+
+  @Post('comments/bulk')
+  bulkComments(
+    @CurrentUser() user: NewsActor,
+    @Body() body?: { locale?: string; ids?: unknown[]; action?: string },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminBulkModerateComments(body || {});
   }
 
   @Get('posts/:id')

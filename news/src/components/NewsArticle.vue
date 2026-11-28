@@ -9,6 +9,7 @@ import { withLocale } from '../lib/locale'
 import { categoryHref, coverErrorFallback, coverOf, formatNewsDate, tagHref, type NewsCard } from '../lib/news'
 import { newsRouteState } from '../lib/route-state'
 import { applyHomeSeo, applyNewsSeo } from '../lib/seo'
+import { readMemoryCache, useDelayedLoading, writeMemoryCache } from '../lib/smartLoader'
 import { handoffWhenImageReady, markNewsSpaReady } from '../lib/ssrHandoff'
 import NewsComments from './NewsComments.vue'
 import NewsAuthorHover from './NewsAuthorHover.vue'
@@ -19,6 +20,8 @@ const popular = ref<NewsCard[]>([])
 const popularLoading = ref(true)
 const error = ref('')
 const loading = ref(true)
+const showArticleLoader = useDelayedLoading(loading, 380)
+const ARTICLE_CACHE_TTL_MS = 5 * 60 * 1000
 const loc = computed(() => (props.locale === 'es' ? 'es' : 'en'))
 const authVersion = ref(0)
 const canEdit = computed(() => {
@@ -107,14 +110,23 @@ const isGif = (item: { url: string; type?: string; name?: string }) =>
   String(item.type || item.name || item.url).toLowerCase().includes('gif')
 
 async function load() {
-  loading.value = true
-  popularLoading.value = true
+  const cacheKey = `article:${loc.value}:${props.slug}`
+  const cached = readMemoryCache<NewsCard & { content?: string; related?: NewsCard[] }>(cacheKey, ARTICLE_CACHE_TTL_MS)
   error.value = ''
-  post.value = null
+  if (cached) {
+    post.value = cached
+    loading.value = false
+  } else {
+    loading.value = true
+    post.value = null
+  }
+  popularLoading.value = true
   popular.value = []
   const popularPromise = getNewsPopular({ exclude: props.slug, limit: 5, locale: loc.value }).catch(() => ({ items: [] }))
   try {
-    post.value = await getNewsPost(props.slug, loc.value)
+    const fresh = await getNewsPost(props.slug, loc.value)
+    post.value = fresh
+    writeMemoryCache(cacheKey, fresh)
     applyNewsSeo({
       type: 'article',
       locale: loc.value,
@@ -182,7 +194,7 @@ watch(bodyHtml, async () => {
   <main class="article-page">
     <div class="container article-layout">
       <div class="article-wrap">
-      <div v-if="loading" class="article-loader" aria-live="polite">
+      <div v-if="loading && showArticleLoader" class="article-loader" aria-live="polite">
         <nav class="crumbs crumbs-load" aria-label="breadcrumb">
           <a :href="homeHref">Music Mundial</a>
           <span class="crumbs-sep" aria-hidden="true">›</span>
@@ -206,6 +218,7 @@ watch(bodyHtml, async () => {
         <div class="skel skel-line"></div>
         <div class="skel skel-line short"></div>
       </div>
+      <div v-else-if="loading" class="article-wait" aria-hidden="true"></div>
       <p v-else-if="error" class="article-status">{{ error }} <a :href="homeHref">{{ t(loc, 'backHome') }}</a></p>
       <article v-else-if="post" class="article">
         <div class="article-topbar">

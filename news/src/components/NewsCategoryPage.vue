@@ -15,6 +15,7 @@ import {
   type NewsCard,
 } from '../lib/news'
 import { applyNewsSeo } from '../lib/seo'
+import { useDelayedLoading } from '../lib/smartLoader'
 
 const props = defineProps<{ slug: string; locale?: string }>()
 const items = ref<NewsCard[]>([])
@@ -23,6 +24,8 @@ const popularLoading = ref(true)
 const total = ref(0)
 const page = ref(1)
 const loading = ref(true)
+const initialLoading = computed(() => loading.value && !items.value.length)
+const showInitialLoader = useDelayedLoading(initialLoading, 380)
 const error = ref('')
 const loc = computed(() => (props.locale === 'es' ? 'es' : 'en'))
 const apiSlug = computed(() => categorySlugForLocale(props.slug, loc.value))
@@ -143,7 +146,7 @@ watch(() => [props.slug, props.locale], () => load(true))
             <p>{{ hero.blurb }}</p>
           </div>
           <span v-if="items.length || !loading" class="cats-link">{{ countLabel }}</span>
-          <span v-else class="cats-link article-meta-load">
+          <span v-else-if="showInitialLoader" class="cats-link article-meta-load">
             <span class="article-loader-eq" aria-hidden="true">
               <i v-for="n in 8" :key="n" :style="{ '--d': `${(n % 7) * 80}ms` }"></i>
             </span>
@@ -163,7 +166,7 @@ watch(() => [props.slug, props.locale], () => load(true))
           <h3>{{ item.title }}</h3>
           <time>{{ item.authorName ? `${t(loc, 'byAuthor')} ${item.authorName} · ` : '' }}{{ formatNewsDate(item.publishedAt, loc) }}</time>
         </a>
-        <div v-for="n in loading && !items.length ? 6 : 0" :key="'skel-' + n" class="pop-card pop-card-skel">
+        <div v-for="n in showInitialLoader ? 6 : 0" :key="'skel-' + n" class="pop-card pop-card-skel">
           <div class="photo skel"></div>
           <span class="skel skel-line"></span>
           <span class="skel skel-meta"></span>

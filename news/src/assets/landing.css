@@ -9723,4 +9723,9 @@ html[data-theme='dark'] .forum-loader-copy {
   text-decoration: none;
 }
 
+.home-wait,
+.article-wait {
+  min-height: 75vh;
+}
+
 

@@ -38,6 +38,7 @@ import { getStoredPushToken, isPushSupported, requestAndRegisterPushToken } from
 import { applyHomeSeo, applyPrivateSeo } from './lib/seo'
 import { newsRouteState } from './lib/route-state'
 import { getTheme, toggleTheme as flipTheme, type SiteTheme } from './lib/theme'
+import { readLocalCache, removeLocalCache, useDelayedLoading, writeLocalCache } from './lib/smartLoader'
 import { getCurrentApiAuth, getMe, logout } from '../../src/services/api/authApi'
 import { isSiteAdminPath, isStoredAdminUser, setAdminAdsSuppressed } from '../../src/utils/suppressPageAds'
 import { onStoredAuthChange } from '../../src/services/api/client'
@@ -70,6 +71,8 @@ const homeReady = ref(false)
 const homeFeedLocale = ref<SiteLocale | null>(null)
 const enEmpty = ref(false)
 let homeRequest = 0
+const HOME_CACHE_TTL_MS = 15 * 60 * 1000
+const homeCacheKey = (locale: SiteLocale) => `mm_news_home_v1:${locale}`
 const emptyStory = (): Story => ({ category: '', title: '', image: '/images/teach-you.jpg', alt: '', meta: '' })
 
 const siteLocale = computed(() => newsPage.value.locale || localeFromPath())
@@ -120,9 +123,11 @@ function setLocale(next: SiteLocale) {
   searchHits.value = []
   searchQuery.value = ''
   if (newsPage.value.locale !== next) {
-    homeReady.value = false
     enEmpty.value = false
-    clearHomeFeed()
+    if (!hydrateHomeFromCache(next)) {
+      homeReady.value = false
+      clearHomeFeed()
+    }
   }
   let path = next === 'en' ? '/' : '/es'
   if (newsPage.value.name === 'article') {
@@ -200,70 +205,90 @@ function clearHomeFeed() {
   homeFeedLocale.value = null
 }
 
+function applyHomeFeed(feed: Record<string, any> | null | undefined, locale: SiteLocale) {
+  const fromFeed = locale
+  enEmpty.value = locale === 'en' && !feed?.spotlight?.length
+  slides.value = (feed?.spotlight || []).map((post: NewsCard) => ({
+    tag: post.category,
+    title: post.title,
+    text: post.excerpt,
+    date: formatNewsDate(post.publishedAt, fromFeed),
+    image: coverOf(post, '/images/jungkook-hero.jpg', 'hero'),
+    alt: post.title,
+    href: post.href,
+  }))
+  if (slide.value >= slides.value.length) slide.value = 0
+  homeCards.value = (feed?.cards || []).map((post: NewsCard) => ({
+    tags: (post.categories?.map((item) => item.name).filter(Boolean).slice(0, 2).length
+      ? post.categories.map((item) => item.name).slice(0, 2)
+      : [post.category]),
+    title: post.title,
+    date: formatNewsDate(post.publishedAt, fromFeed),
+    image: coverOf(post, '/images/jungkook-hero.jpg', 'card'),
+    alt: post.title,
+    href: post.href,
+  }))
+  trends.value = (feed?.trends || []).map((post: NewsCard) => ({
+    tag: post.category,
+    title: post.title,
+    date: formatNewsDate(post.publishedAt, fromFeed),
+    image: coverOf(post, '/images/jungkook-hero.jpg', 'thumb'),
+    alt: post.title,
+    href: post.href,
+  }))
+  entertainmentStories.value = (feed?.entertainment || []).slice(0, 4).map((post: NewsCard, index: number) =>
+    asStory(post, '/images/stray-kids-grammy.jpg', index === 0 ? 'card' : 'square'),
+  )
+  kpopFeatureStories.value = (feed?.kpop || []).slice(0, 3).map((post: NewsCard) => asStory(post, '/images/jungkook-hero.jpg', 'card'))
+  kpopMoreStories.value = (feed?.kpop || []).slice(3, 6).map((post: NewsCard) => asStory(post, '/images/jungkook-hero.jpg', 'thumb'))
+  moreStories.value = (feed?.more || []).map((post: NewsCard) => asStory(post, '/images/katseye.jpg', 'card'))
+  screenLeadStory.value = feed?.series?.[0]
+    ? asStory(feed.series[0], '/images/teach-you.jpg', 'card')
+    : { category: '', title: '', image: '/images/teach-you.jpg', alt: '', meta: '' }
+  screenSideStories.value = (feed?.series || []).slice(1, 5).map((post: NewsCard) => asStory(post, '/images/screen-euphoria.jpg', 'thumb'))
+  popStories.value = (feed?.pop || []).map((post: NewsCard) => asStory(post, '/images/taylor-swift.jpg', 'card'))
+  socialStories.value = (feed?.social || []).map((post: NewsCard) => asStory(post, '/images/katseye.jpg', 'thumb'))
+  interviewStories.value = (feed?.interviews || []).map((post: NewsCard) => asStory(post, '/images/rm-museo.webp', 'thumb'))
+  categories.value = (feed?.categories || [])
+    .filter((row: { slug?: string; postCount?: number }) => Number(row.postCount || 0) > 0)
+    .sort((a: { nav?: boolean }, b: { nav?: boolean }) => Number(Boolean(b.nav)) - Number(Boolean(a.nav)))
+    .slice(0, 12)
+    .map((row: { slug: string; name: string; href?: string; coverUrl?: string | null; postCount?: number }, index: number) =>
+      toCategoryCard(row, index, fromFeed),
+    )
+  homeFeedLocale.value = locale
+}
+
+function hydrateHomeFromCache(locale: SiteLocale): boolean {
+  const cached = readLocalCache<Record<string, any>>(homeCacheKey(locale), HOME_CACHE_TTL_MS)
+  if (!cached || (!cached.spotlight?.length && !cached.cards?.length)) return false
+  applyHomeFeed(cached, locale)
+  homeReady.value = true
+  return true
+}
+
 async function loadHomeFeed(force = false) {
   if (newsPage.value.name !== 'home') return
   const locale = newsPage.value.locale
   if (!force && homeFeedLocale.value === locale && homeReady.value) return
+  if (homeFeedLocale.value !== locale || (!slides.value.length && !homeCards.value.length)) {
+    hydrateHomeFromCache(locale)
+  }
   const request = ++homeRequest
   try {
     const feed = await getNewsHome(locale)
     if (request !== homeRequest || newsPage.value.locale !== locale) return
-    const fromFeed = locale
-    enEmpty.value = locale === 'en' && !feed?.spotlight?.length
-    slides.value = (feed?.spotlight || []).map((post: NewsCard) => ({
-      tag: post.category,
-      title: post.title,
-      text: post.excerpt,
-      date: formatNewsDate(post.publishedAt, fromFeed),
-      image: coverOf(post, '/images/jungkook-hero.jpg', 'hero'),
-      alt: post.title,
-      href: post.href,
-    }))
-    slide.value = 0
-    homeCards.value = (feed?.cards || []).map((post: NewsCard) => ({
-      tags: (post.categories?.map((item) => item.name).filter(Boolean).slice(0, 2).length
-        ? post.categories.map((item) => item.name).slice(0, 2)
-        : [post.category]),
-      title: post.title,
-      date: formatNewsDate(post.publishedAt, fromFeed),
-      image: coverOf(post, '/images/jungkook-hero.jpg', 'card'),
-      alt: post.title,
-      href: post.href,
-    }))
-    trends.value = (feed?.trends || []).map((post: NewsCard) => ({
-      tag: post.category,
-      title: post.title,
-      date: formatNewsDate(post.publishedAt, fromFeed),
-      image: coverOf(post, '/images/jungkook-hero.jpg', 'thumb'),
-      alt: post.title,
-      href: post.href,
-    }))
-    entertainmentStories.value = (feed?.entertainment || []).slice(0, 4).map((post: NewsCard, index: number) =>
-      asStory(post, '/images/stray-kids-grammy.jpg', index === 0 ? 'card' : 'square'),
-    )
-    kpopFeatureStories.value = (feed?.kpop || []).slice(0, 3).map((post: NewsCard) => asStory(post, '/images/jungkook-hero.jpg', 'card'))
-    kpopMoreStories.value = (feed?.kpop || []).slice(3, 6).map((post: NewsCard) => asStory(post, '/images/jungkook-hero.jpg', 'thumb'))
-    moreStories.value = (feed?.more || []).map((post: NewsCard) => asStory(post, '/images/katseye.jpg', 'card'))
-    screenLeadStory.value = feed?.series?.[0]
-      ? asStory(feed.series[0], '/images/teach-you.jpg', 'card')
-      : { category: '', title: '', image: '/images/teach-you.jpg', alt: '', meta: '' }
-    screenSideStories.value = (feed?.series || []).slice(1, 5).map((post: NewsCard) => asStory(post, '/images/screen-euphoria.jpg', 'thumb'))
-    popStories.value = (feed?.pop || []).map((post: NewsCard) => asStory(post, '/images/taylor-swift.jpg', 'card'))
-    socialStories.value = (feed?.social || []).map((post: NewsCard) => asStory(post, '/images/katseye.jpg', 'thumb'))
-    interviewStories.value = (feed?.interviews || []).map((post: NewsCard) => asStory(post, '/images/rm-museo.webp', 'thumb'))
-    categories.value = (feed?.categories || [])
-      .filter((row: { slug?: string; postCount?: number }) => Number(row.postCount || 0) > 0)
-      .sort((a: { nav?: boolean }, b: { nav?: boolean }) => Number(Boolean(b.nav)) - Number(Boolean(a.nav)))
-      .slice(0, 12)
-      .map((row: { slug: string; name: string; href?: string; coverUrl?: string | null; postCount?: number }, index: number) =>
-        toCategoryCard(row, index, fromFeed),
-      )
-    homeFeedLocale.value = locale
+    applyHomeFeed(feed, locale)
+    if (feed?.spotlight?.length || feed?.cards?.length) {
+      writeLocalCache(homeCacheKey(locale), feed)
+    }
   } catch {
     if (request !== homeRequest) return
-    clearHomeFeed()
-    homeFeedLocale.value = locale
-    enEmpty.value = locale === 'en'
+    if (!slides.value.length && !homeCards.value.length) {
+      clearHomeFeed()
+      homeFeedLocale.value = locale
+      enEmpty.value = locale === 'en'
+    }
   } finally {
     if (request === homeRequest) {
       homeReady.value = true
@@ -409,6 +434,8 @@ function onPopState() {
 function markHomeStale() {
   homeReady.value = false
   homeFeedLocale.value = null
+  removeLocalCache(homeCacheKey('es'))
+  removeLocalCache(homeCacheKey('en'))
 }
 
 function onGtagReady() {
@@ -470,6 +497,12 @@ const screenSideStories = ref<Story[]>([])
 const popStories = ref<Story[]>([])
 const socialStories = ref<Story[]>([])
 const interviewStories = ref<Story[]>([])
+
+if (newsPage.value.name === 'home') {
+  hydrateHomeFromCache(newsPage.value.locale)
+}
+const homePending = computed(() => newsPage.value.name === 'home' && !homeReady.value && !slides.value.length && !homeCards.value.length)
+const showHomeSkeleton = useDelayedLoading(homePending, 400)
 
 const readBlocks = computed(() => [
   { title: txt('social'), icon: 'social', items: socialStories.value },
@@ -1055,7 +1088,7 @@ onUnmounted(() => {
     </div>
   </main>
   <main v-else id="inicio" class="home">
-    <div v-if="!homeReady && !slides.length && !homeCards.length" class="container home-grid" aria-live="polite">
+    <div v-if="!homeReady && !slides.length && !homeCards.length && showHomeSkeleton" class="container home-grid" aria-live="polite">
       <article class="home-boot-spot">
         <div class="home-boot-copy">
           <div class="article-loader-eq" aria-hidden="true">
@@ -1118,6 +1151,7 @@ onUnmounted(() => {
         </div>
       </section>
     </div>
+    <div v-else-if="!homeReady && !slides.length && !homeCards.length" class="home-wait" aria-hidden="true"></div>
     <template v-else>
     <div class="container home-grid">
         <article v-if="currentSlide" class="spotlight rise" @mouseenter="stopSlides" @mouseleave="startSlides">

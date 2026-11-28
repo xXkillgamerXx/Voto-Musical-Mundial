@@ -20,7 +20,8 @@ LOCAL_PG = 5432
 REMOTE_PG = ("127.0.0.1", 5434)
 LOCAL_REDIS = 6379
 # News WordPress MySQL on the host (nmm-mysql-proxy also exposes 3309 in Docker).
-LOCAL_MYSQL = 3306
+# Local port 3307 on purpose: 3306 is usually taken by a local MySQL (Laragon/XAMPP).
+LOCAL_MYSQL = 3307
 REMOTE_MYSQL = ("127.0.0.1", 3306)
 
 

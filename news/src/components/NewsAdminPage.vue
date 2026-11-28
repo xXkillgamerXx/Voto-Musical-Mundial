@@ -11,6 +11,7 @@ import NewsAdminUsers from './NewsAdminUsers.vue'
 import NewsAdminApiKeys from './NewsAdminApiKeys.vue'
 import NewsAdminCharts from './NewsAdminCharts.vue'
 import NewsAdminPostForm from './NewsAdminPostForm.vue'
+import NewsAdminPostComments from './NewsAdminPostComments.vue'
 import NewsAdminPosts from './NewsAdminPosts.vue'
 import { getAdminNewsAuthors, getAdminNewsOverview } from '../../../src/services/api/adminApi'
 import { getCurrentApiAuth, getMe, logout } from '../../../src/services/api/authApi'
@@ -76,7 +77,7 @@ type Overview = {
 }
 
 const props = defineProps<{
-  section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'post-form'
+  section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'post-form' | 'post-comments'
   postId?: string
   newsLocale?: 'es' | 'en'
 }>()
@@ -176,6 +177,7 @@ const pageTitle = computed(() => {
     if (props.postId) return props.newsLocale === 'en' ? 'Edit note (EN)' : 'Editar noticia (ES)'
     return props.newsLocale === 'en' ? 'Nueva noticia (EN)' : 'Nueva noticia (ES)'
   }
+  if (section.value === 'post-comments') return 'Comentarios de la noticia'
   if (section.value === 'posts') return 'Noticias'
   if (section.value === 'categories') return 'Categorías'
   if (section.value === 'authors') return 'Autores'
@@ -198,6 +200,11 @@ const pageLead = computed(() => {
     return authorPreview.value
       ? `Vista redactor · solo noticias de ${authorPreview.value.authorName}.`
       : 'Solo puedes crear y editar noticias bajo tu autor vinculado.'
+  }
+  if (section.value === 'post-comments') {
+    return props.newsLocale === 'en'
+      ? 'Comentarios de la nota en inglés. Aprueba, oculta o elimina.'
+      : 'Comentarios de la nota en español. Aprueba, oculta o elimina.'
   }
   if (section.value === 'posts') return 'Español e inglés son bases distintas. El tab decide dónde se crea la nota.'
   if (section.value === 'categories') return 'Categorías por base: musicmundial_es y musicmundial_en.'
@@ -439,7 +446,7 @@ onUnmounted(() => {
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13V5h7v8H4zm9-8h7v5h-7V5zM4 19v-4h7v4H4zm9 0v-8h7v8h-7z" /></svg>
           Dashboard
         </a>
-        <a :class="{ on: section === 'posts' || section === 'post-form' }" href="/es/admin/noticias" @click="closeNav">
+        <a :class="{ on: section === 'posts' || section === 'post-form' || section === 'post-comments' }" href="/es/admin/noticias" @click="closeNav">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 5v14M4 9h16" /></svg>
           Noticias
         </a>
@@ -572,6 +579,7 @@ onUnmounted(() => {
           <button class="na-btn solid" type="button" @click="exitAuthorPreview('/es/admin')">Volver a admin</button>
         </div>
         <NewsAdminPostForm v-if="section === 'post-form'" :post-id="postId" :news-locale="newsLocale" />
+        <NewsAdminPostComments v-else-if="section === 'post-comments' && postId" :post-id="postId" :news-locale="newsLocale || 'es'" />
         <NewsAdminPosts v-else-if="section === 'posts'" @locale-change="postsLocale = $event" />
         <NewsAdminCategories v-else-if="section === 'categories'" />
         <NewsAdminAuthors v-else-if="section === 'authors'" />

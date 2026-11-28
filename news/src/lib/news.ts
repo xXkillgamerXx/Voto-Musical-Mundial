@@ -195,7 +195,7 @@ export type NewsPage =
   | {
       name: 'admin'
       locale: 'es' | 'en'
-      section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'post-form'
+      section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'post-form' | 'post-comments'
       postId?: string
       newsLocale?: 'es' | 'en'
     }
@@ -312,6 +312,10 @@ export const parseNewsPage = (pathname = window.location.pathname): NewsPage => 
   if (editEn) return { name: 'admin', locale, section: 'post-form', postId: editEn[1], newsLocale: 'en' }
   const editNews = path.match(/^\/admin\/noticias\/(\d+)$/)
   if (editNews) return { name: 'admin', locale, section: 'post-form', postId: editNews[1], newsLocale: 'es' }
+  const commentsEn = path.match(/^\/admin\/noticias\/en\/(\d+)\/comentarios$/)
+  if (commentsEn) return { name: 'admin', locale, section: 'post-comments', postId: commentsEn[1], newsLocale: 'en' }
+  const commentsNews = path.match(/^\/admin\/noticias\/(\d+)\/comentarios$/)
+  if (commentsNews) return { name: 'admin', locale, section: 'post-comments', postId: commentsNews[1], newsLocale: 'es' }
   if (path === '/admin/noticias') return { name: 'admin', locale, section: 'posts' }
   if (path === '/admin/categorias') return { name: 'admin', locale, section: 'categories' }
   if (path === '/admin/autores') return { name: 'admin', locale, section: 'authors' }

@@ -330,8 +330,8 @@ export const getAdminNewsTags = (locale = 'es', q = '') => {
   if (q) params.set('q', q)
   return adminRequest(`/news/tags?${params.toString()}`)
 }
-export const getAdminNewsComments = (id, locale = 'es', status = 'all') => {
-  const params = new URLSearchParams({ locale })
+export const getAdminNewsComments = (id, locale = 'es', status = 'all', page = 1, limit = 200) => {
+  const params = new URLSearchParams({ locale, page: String(page), limit: String(limit) })
   if (status && status !== 'all') params.set('status', status)
   return adminRequest(`/news/posts/${encodeURIComponent(id)}/comments?${params.toString()}`)
 }
@@ -348,6 +348,16 @@ export const moderateAdminNewsComment = (id, status, locale = 'es') =>
 export const deleteAdminNewsComment = (id, locale = 'es') =>
   adminRequest(`/news/comments/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`, {
     method: 'DELETE',
+  })
+export const hideAllAdminNewsPostComments = (id, locale = 'es') =>
+  adminRequest(`/news/posts/${encodeURIComponent(id)}/comments/hide-all`, {
+    method: 'POST',
+    body: { locale },
+  })
+export const bulkAdminNewsComments = (ids, action, locale = 'es') =>
+  adminRequest('/news/comments/bulk', {
+    method: 'POST',
+    body: { ids, action, locale },
   })
 export const getAdminNewsCategories = (locale = '') =>
   adminRequest(`/news/categories${locale ? `?locale=${encodeURIComponent(locale)}` : ''}`)
