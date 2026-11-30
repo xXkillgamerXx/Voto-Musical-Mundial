@@ -187,6 +187,10 @@ export const categoryHref = (locale: 'es' | 'en', slug: string) => {
   return locale === 'es' ? `/es/categoria/${resolved}` : `/category/${resolved}`
 }
 
+/** Perfil público de autor: /author/es/{slug} o /author/en/{slug}. */
+export const authorPath = (locale: 'es' | 'en', slug: string) =>
+  `/author/${locale === 'es' ? 'es' : 'en'}/${encodeURIComponent(slug)}`
+
 export const tagHref = (locale: 'es' | 'en', slug: string) =>
   locale === 'es' ? `/es/tag/${encodeURIComponent(slug)}` : `/tag/${encodeURIComponent(slug)}`
 
@@ -300,6 +304,14 @@ export const isForumPath = (path: string) => /^\/(?:(?:es|en)\/)?(?:forum|foro)(
 
 export const parseNewsPage = (pathname = window.location.pathname): NewsPage => {
   const decoded = decodeURIComponent(pathname).replace(/\/+$/, '') || '/'
+  const authorLocalized = decoded.match(/^\/author\/(es|en)\/([a-zA-Z0-9_-]+)$/i)
+  if (authorLocalized) {
+    return {
+      name: 'author',
+      locale: authorLocalized[1].toLowerCase() === 'es' ? 'es' : 'en',
+      slug: authorLocalized[2].toLowerCase(),
+    }
+  }
   const parts = decoded.split('/').filter(Boolean)
   const locale = parts[0] === 'es' ? 'es' : 'en'
   if (parts[0] === 'es' || parts[0] === 'en') parts.shift()

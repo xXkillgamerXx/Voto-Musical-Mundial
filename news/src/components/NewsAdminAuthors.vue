@@ -59,6 +59,7 @@ const copyingLocale = ref(false)
 const copiedTargetLocale = ref<'es' | 'en' | null>(null)
 const form = ref({
   name: '',
+  slug: '',
   bio: '',
   website: '',
   photoUrl: '',
@@ -141,6 +142,7 @@ const pick = (author: Author) => {
   closeSocialModal()
   form.value = {
     name: author.name || '',
+    slug: author.slug || '',
     bio: author.bio || '',
     website: author.website || '',
     photoUrl: author.photoUrl || '',
@@ -173,7 +175,7 @@ const openCreate = () => {
   closeSocialModal()
   closeTransfer()
   closeDelete()
-  form.value = { name: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socialItems: [] }
+  form.value = { name: '', slug: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socialItems: [] }
   linkedAccount.value = null
 }
 
@@ -280,6 +282,7 @@ const copyToOtherLocale = async () => {
     await updateAdminNewsAuthor(selected.value.id, {
       locale: locale.value,
       name: form.value.name,
+      slug: form.value.slug,
       bio: form.value.bio,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
@@ -461,6 +464,7 @@ const save = async () => {
     const saved = await updateAdminNewsAuthor(selected.value.id, {
       locale: locale.value,
       name: form.value.name,
+      slug: form.value.slug,
       bio: form.value.bio,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
@@ -515,8 +519,8 @@ onUnmounted(() => {
       </div>
       <p class="na-help">
         Autores de esta lengua.
-        <template v-if="locale === 'en'">Ej. <code>/author/derwynsjose</code> está en English.</template>
-        <template v-else>Ej. <code>/es/author/derwyns-diaz</code> está en Español.</template>
+        <template v-if="locale === 'en'">Ej. <code>/author/en/derwynsjose</code> está en English.</template>
+        <template v-else>Ej. <code>/author/es/derwyns-diaz</code> está en Español.</template>
       </p>
       <p v-if="listNotice" class="na-count">{{ listNotice }}</p>
       <p v-if="errorMessage && !selected" class="na-error">{{ errorMessage }}</p>
@@ -535,7 +539,7 @@ onUnmounted(() => {
           <span v-else class="na-author-card-photo ph">{{ (author.name || 'A').slice(0, 1) }}</span>
           <div class="na-author-card-body">
             <h3>{{ author.name }}</h3>
-            <small>{{ author.href || `/${locale === 'en' ? '' : 'es/'}author/${author.slug}` }}</small>
+            <small>{{ author.href || `/author/${locale}/${author.slug}` }}</small>
             <div class="na-author-card-meta">
               <span class="na-chip">{{ Number(author.postCount || 0).toLocaleString('es') }} notas</span>
               <span class="na-chip" :class="{ on: Boolean(author.linkedUserId) }">
@@ -582,6 +586,21 @@ onUnmounted(() => {
         <label class="na-field">
           <span>Nombre público</span>
           <input v-model="form.name" type="text" maxlength="250" />
+        </label>
+        <label class="na-field">
+          <span>Slug (URL del perfil)</span>
+          <input
+            v-model="form.slug"
+            type="text"
+            maxlength="60"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="jordan-alvarez"
+          />
+          <small class="na-help">
+            URL pública: <code>/author/{{ locale }}/{{ form.slug || 'slug' }}</code>. Solo minúsculas, números y guiones.
+            El slug es por idioma: para que español e inglés compartan URL, usa el mismo en ambos.
+          </small>
         </label>
         <label class="na-field">
           <span>Bio</span>

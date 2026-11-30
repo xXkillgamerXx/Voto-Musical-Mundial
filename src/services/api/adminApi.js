@@ -306,6 +306,12 @@ export const deleteAdminNewsPost = (id, locale = 'es') =>
   adminRequest(`/news/posts/${encodeURIComponent(id)}?locale=${encodeURIComponent(locale)}`, { method: 'DELETE' })
 export const restoreAdminNewsPost = (id, locale = 'es') =>
   adminRequest(`/news/posts/${encodeURIComponent(id)}/restore?locale=${encodeURIComponent(locale)}`, { method: 'POST' })
+/** Oculta/muestra notas en lote por rango de fechas (o por ids). dryRun solo cuenta. */
+export const bulkAdminNewsPostsVisibility = ({ locale = 'es', from, to, action = 'hide', dryRun = false, ids } = {}) =>
+  adminRequest('/news/posts/bulk-visibility', {
+    method: 'POST',
+    body: { locale, from, to, action, dryRun, ...(Array.isArray(ids) && ids.length ? { ids } : {}) },
+  })
 export const getAdminNewsAuthors = (locale = 'es', q = '') => {
   const params = new URLSearchParams({ locale })
   if (q) params.set('q', q)

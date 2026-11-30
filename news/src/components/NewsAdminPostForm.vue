@@ -427,7 +427,14 @@ const load = async () => {
         coverUrl: post.coverUrl || '',
         coverCaption: post.coverCaption || '',
         coverAlt: post.coverAlt || '',
-        status: post.status === 'scheduled' ? 'scheduled' : post.status === 'publish' ? 'publish' : 'draft',
+        status:
+          post.status === 'scheduled'
+            ? 'scheduled'
+            : post.status === 'publish'
+              ? 'publish'
+              : post.status === 'hidden'
+                ? 'hidden'
+                : 'draft',
         commentsMode:
           post.commentsMode === 'disabled' || post.commentsMode === 'moderated'
             ? post.commentsMode
@@ -864,6 +871,7 @@ onUnmounted(() => {
               <option value="draft">Borrador</option>
               <option value="publish">Publicada</option>
               <option value="scheduled">Programada</option>
+              <option value="hidden">Oculta (404 para el público)</option>
             </select>
           </label>
           <label>

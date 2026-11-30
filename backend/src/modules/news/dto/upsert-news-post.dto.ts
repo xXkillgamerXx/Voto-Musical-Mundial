@@ -42,8 +42,8 @@ export class UpsertNewsPostDto {
   coverAlt?: string;
 
   @IsOptional()
-  @IsIn(['draft', 'publish', 'scheduled', 'trash'])
-  status?: 'draft' | 'publish' | 'scheduled' | 'trash';
+  @IsIn(['draft', 'publish', 'scheduled', 'trash', 'hidden'])
+  status?: 'draft' | 'publish' | 'scheduled' | 'trash' | 'hidden';
 
   @IsOptional()
   @IsIn(['open', 'moderated', 'disabled'])

@@ -2,7 +2,13 @@ export type SiteLocale = 'es' | 'en'
 
 const LOCALES = new Set(['es', 'en'])
 
+// Perfil de autor: /author/es/{slug} y /author/en/{slug} (el idioma va después de "author").
+const AUTHOR_LOCALE_PATH_RE = /^\/author\/(es|en)\/([^/]+)\/?$/i
+const AUTHOR_LEGACY_PATH_RE = /^\/author\/(?!(?:es|en)\/?$)([^/]+)\/?$/i
+
 export const localeFromPath = (pathname = window.location.pathname): SiteLocale => {
+  const author = AUTHOR_LOCALE_PATH_RE.exec(pathname)
+  if (author) return author[1].toLowerCase() === 'es' ? 'es' : 'en'
   const first = pathname.split('/').filter(Boolean)[0]
   return first === 'es' ? 'es' : 'en'
 }
@@ -25,6 +31,11 @@ export const withPageCacheBuster = (href: string) => {
 export const withLocale = (path: string, locale: SiteLocale = localeFromPath()) => {
   const raw = path.startsWith('http') ? new URL(path, window.location.origin).pathname : path
   const stripped = stripLocale(raw.startsWith('/') ? raw : `/${raw}`)
+  // Autores: el idioma va en la ruta (/author/{es|en}/{slug}), no como prefijo.
+  const authorLocalized = AUTHOR_LOCALE_PATH_RE.exec(stripped)
+  if (authorLocalized) return `/author/${locale}/${authorLocalized[2]}`
+  const authorLegacy = AUTHOR_LEGACY_PATH_RE.exec(stripped)
+  if (authorLegacy) return `/author/${locale}/${authorLegacy[1]}`
   const prefixed = locale === 'es' ? (stripped === '/' ? '/es' : `/es${stripped}`) : stripped
   return withPageCacheBuster(prefixed)
 }

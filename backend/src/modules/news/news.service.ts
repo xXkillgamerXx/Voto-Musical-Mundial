@@ -90,10 +90,14 @@ type PostRow = {
 
 type TermRow = { object_id: number; term_id?: number; slug: string; name: string };
 
+/** Estado propio para notas ocultas: no es "publish", así que el sitio las trata como inexistentes. */
+const HIDDEN_POST_STATUS = 'vmm_hidden';
+
 const fromWpStatus = (value?: string) => {
   if (value === 'future') return 'scheduled';
   if (value === 'draft' || value === 'pending' || value === 'private') return 'draft';
   if (value === 'trash') return 'trash';
+  if (value === HIDDEN_POST_STATUS) return 'hidden';
   return 'publish';
 };
 
@@ -101,6 +105,7 @@ const toWpStatus = (value?: string) => {
   if (value === 'scheduled') return 'future';
   if (value === 'draft') return 'draft';
   if (value === 'trash') return 'trash';
+  if (value === 'hidden') return HIDDEN_POST_STATUS;
   return 'publish';
 };
 
@@ -124,6 +129,10 @@ const publicHref = (locale: NewsLocale, suffix = '') => {
   if (locale === 'es') return rest ? `/es/${rest}` : '/es';
   return rest ? `/${rest}` : '/';
 };
+
+/** Perfil público de autor: siempre /author/{es|en}/{slug}. */
+const authorPublicHref = (locale: NewsLocale, slug: string) =>
+  `/author/${locale === 'es' ? 'es' : 'en'}/${slug}`;
 
 const largeNewsImage = (url?: string | null) => {
   const raw = String(url || '').trim();
@@ -163,7 +172,7 @@ const toCard = (post: PostRow, categories: Array<{ slug: string; name: string }>
     wpAuthorId: post.post_author ? String(post.post_author) : undefined,
     authorName: post.author_name || (locale === 'en' ? 'Staff' : 'Redacción'),
     authorSlug: post.author_nicename || undefined,
-    authorHref: post.author_nicename ? publicHref(locale, `author/${post.author_nicename}`) : undefined,
+    authorHref: post.author_nicename ? authorPublicHref(locale, post.author_nicename) : undefined,
     authorPhotoUrl: gravatarUrl(post.author_email) || undefined,
     publishedAt: post.post_date,
     modifiedAt: post.post_modified || post.post_date,
@@ -482,7 +491,7 @@ export class NewsService {
     return serialize({
       ...profile,
       photoUrl: photo,
-      href: publicHref(locale, `author/${profile.slug}`),
+      href: authorPublicHref(locale, profile.slug),
       locale,
       page,
       limit,
@@ -591,6 +600,8 @@ export class NewsService {
       where.push(`p.post_status IN ('draft', 'pending', 'private')`);
     } else if (status === 'trash') {
       where.push(`p.post_status = 'trash'`);
+    } else if (status === 'hidden') {
+      where.push(`p.post_status = '${HIDDEN_POST_STATUS}'`);
     } else if (status === 'publish') {
       where.push(`p.post_status = 'publish'`);
     } else {
@@ -721,7 +732,7 @@ export class NewsService {
         socials: meta.socials,
         linkedUserId: linked ? String(row.user_url).slice(4) : '',
         postCount: Number(row.posts || 0),
-        href: publicHref(locale, `author/${slug}`),
+        href: authorPublicHref(locale, slug),
         locale,
       };
     });
@@ -749,6 +760,7 @@ export class NewsService {
       photoUrl?: string;
       socials?: Record<string, unknown> | null;
       linkedUserId?: string | null;
+      slug?: string;
     },
   ) {
     const locale = this.mysql.locale(body.locale);
@@ -764,6 +776,29 @@ export class NewsService {
     const name = String(body.name || '').trim();
     if (name) {
       await this.mysql.exec(locale, `UPDATE wpgn_users SET display_name = ? WHERE ID = ?`, [name.slice(0, 250), userId]);
+    }
+    if (body.slug !== undefined) {
+      const nextSlug = String(body.slug || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/-{2,}/g, '-')
+        .replace(/^[-_]+|[-_]+$/g, '')
+        .slice(0, 60);
+      if (!nextSlug) throw new BadRequestException('El slug del autor no puede estar vacío.');
+      if (nextSlug !== String(user.user_nicename || '').toLowerCase()) {
+        if (['es', 'en'].includes(nextSlug)) {
+          throw new BadRequestException('Ese slug está reservado. Elige otro.');
+        }
+        const taken = await this.mysql.query<{ ID: number }>(
+          locale,
+          `SELECT ID FROM wpgn_users WHERE (user_nicename = ? OR user_login = ?) AND ID <> ? LIMIT 1`,
+          [nextSlug, nextSlug, userId],
+        );
+        if (taken.length) throw new BadRequestException('Ese slug ya lo usa otro autor en este idioma.');
+        await this.mysql.exec(locale, `UPDATE wpgn_users SET user_nicename = ? WHERE ID = ?`, [nextSlug, userId]);
+      }
     }
     if (body.linkedUserId !== undefined) {
       const linked = String(body.linkedUserId || '').trim();
@@ -1184,6 +1219,79 @@ export class NewsService {
     this.refreshSitemaps(locale);
     await this.invalidateHomeCache(locale);
     return serialize({ ok: true, id: String(postId), locale });
+  }
+
+  /**
+   * Oculta o muestra notas en lote por rango de fechas de publicación (o por ids).
+   * Ocultar: publish -> vmm_hidden (la nota deja de existir para el público: 404/410).
+   * Mostrar: vmm_hidden -> publish. Con dryRun solo cuenta cuántas cambiarían.
+   */
+  async adminBulkVisibility(
+    input: { locale?: string; from?: string; to?: string; action?: string; dryRun?: boolean; ids?: unknown[] },
+    actor?: NewsActor,
+  ) {
+    void actor;
+    const locale = this.mysql.locale(input.locale);
+    const action = input.action === 'unhide' ? 'unhide' : 'hide';
+    const fromStatus = action === 'hide' ? 'publish' : HIDDEN_POST_STATUS;
+    const toStatus = action === 'hide' ? HIDDEN_POST_STATUS : 'publish';
+    const ids = Array.isArray(input.ids)
+      ? [...new Set(input.ids.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0))].slice(0, 500)
+      : [];
+
+    const where = [`post_type = 'post'`, `post_status = ?`];
+    const params: unknown[] = [fromStatus];
+    if (ids.length) {
+      where.push(`ID IN (${ids.map(() => '?').join(',')})`);
+      params.push(...ids);
+    } else {
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(String(input.from || '')) ? String(input.from) : '';
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(String(input.to || '')) ? String(input.to) : '';
+      if (!from || !to) throw new BadRequestException('Indica las fechas desde y hasta (AAAA-MM-DD).');
+      if (from > to) throw new BadRequestException('La fecha "desde" no puede ser posterior a "hasta".');
+      where.push('post_date >= ?', 'post_date < DATE_ADD(?, INTERVAL 1 DAY)');
+      params.push(`${from} 00:00:00`, `${to} 00:00:00`);
+    }
+    const whereSql = where.join(' AND ');
+
+    const counted = await this.mysql.query<{ total: number | string }>(
+      locale,
+      `SELECT COUNT(*) AS total FROM wpgn_posts WHERE ${whereSql}`,
+      params,
+    );
+    const matching = Number(counted[0]?.total || 0);
+    if (input.dryRun || !matching) {
+      return serialize({ ok: true, dryRun: Boolean(input.dryRun), action, locale, matching, changed: 0 });
+    }
+
+    const result = await this.mysql.exec(
+      locale,
+      `UPDATE wpgn_posts SET post_status = ?, post_modified = ? WHERE ${whereSql}`,
+      [toStatus, this.wpStamp(new Date()), ...params],
+    );
+    this.refreshSitemaps(locale);
+    await this.invalidateHomeCache(locale);
+    return serialize({
+      ok: true,
+      dryRun: false,
+      action,
+      locale,
+      matching,
+      changed: Number(result.affectedRows || 0),
+    });
+  }
+
+  /** ¿Existe una nota oculta con este slug? Sirve para responder 410 en la URL pública. */
+  async isHiddenSlug(slug: string, localeValue?: string) {
+    const locale = this.mysql.locale(localeValue);
+    const key = String(slug || '').trim();
+    if (!key) return false;
+    const rows = await this.mysql.query<{ ID: number }>(
+      locale,
+      `SELECT ID FROM wpgn_posts WHERE post_type = 'post' AND post_status = ? AND post_name = ? LIMIT 1`,
+      [HIDDEN_POST_STATUS, key],
+    );
+    return rows.length > 0;
   }
 
   async restore(id: string, localeValue?: string, actor?: NewsActor) {

@@ -110,6 +110,7 @@ export class NewsAdminController {
       photoUrl?: string;
       socials?: Record<string, unknown> | null;
       linkedUserId?: string | null;
+      slug?: string;
     },
   ) {
     this.assertFullAdmin(user);
@@ -226,6 +227,23 @@ export class NewsAdminController {
   ) {
     this.assertFullAdmin(user);
     return this.news.adminSetPostCommentsMode(id, body?.locale, body?.commentsMode);
+  }
+
+  @Post('posts/bulk-visibility')
+  bulkPostsVisibility(
+    @CurrentUser() user: NewsActor,
+    @Body()
+    body: {
+      locale?: string;
+      from?: string;
+      to?: string;
+      action?: string;
+      dryRun?: boolean;
+      ids?: unknown[];
+    },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminBulkVisibility(body || {}, user);
   }
 
   @Post('posts/:id/comments/hide-all')

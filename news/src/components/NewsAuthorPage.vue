@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { getNewsAuthor, getNewsPopular } from '../../../src/services/api/newsApi'
 import { t } from '../lib/copy'
 import { withLocale } from '../lib/locale'
-import { coverErrorFallback, coverOf, formatNewsDate, type NewsCard } from '../lib/news'
+import { authorPath, coverErrorFallback, coverOf, formatNewsDate, type NewsCard } from '../lib/news'
 import { applyNewsSeo } from '../lib/seo'
 import {
   getSocialIconPath,
@@ -85,6 +85,11 @@ async function load(reset = true) {
     total.value = payload.total || 0
     items.value = reset ? payload.items || [] : [...items.value, ...(payload.items || [])]
     if (reset) {
+      // La dirección puede traer un slug anterior (p. ej. el usuario de WordPress): dejar la URL canónica.
+      const canonicalPath = authorPath(loc.value, author.value.slug || props.slug)
+      if (window.location.pathname.replace(/\/+$/, '') !== canonicalPath) {
+        window.history.replaceState({}, '', `${canonicalPath}${window.location.search}${window.location.hash}`)
+      }
       applyNewsSeo({
         type: 'profile',
         locale: loc.value,
@@ -94,15 +99,15 @@ async function load(reset = true) {
           (loc.value === 'es'
             ? `${author.value.name} escribe en Music Mundial.`
             : `${author.value.name} writes for Music Mundial.`),
-        path: author.value.href || withLocale(`/author/${props.slug}`, loc.value),
+        path: author.value.href || canonicalPath,
         image: author.value.photoUrl || coverOf(items.value[0], '/images/jungkook-hero.jpg', 'full'),
         imageAlt: author.value.name,
         author: author.value.name,
         authorUrl: author.value.href,
         authorImage: author.value.photoUrl,
         authorSameAs: socialLinks.value.map((item) => item.href),
-        hreflangEn: withLocale(`/author/${props.slug}`, 'en'),
-        hreflangEs: withLocale(`/author/${props.slug}`, 'es'),
+        hreflangEn: authorPath('en', author.value.slug || props.slug),
+        hreflangEs: authorPath('es', author.value.slug || props.slug),
       })
     }
   } catch {

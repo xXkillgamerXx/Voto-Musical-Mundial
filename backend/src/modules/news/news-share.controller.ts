@@ -42,10 +42,11 @@ const toIsoUtc = (value?: string | Date | null) => {
   return `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}T${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}+00:00`;
 };
 
+// Quita el prefijo /en/ de las URLs en inglés, salvo en /author/en/{slug} (ahí "en" es parte de la ruta).
 const withoutEnLocale = (value: string) =>
   String(value || '')
-    .replace(/\/en\/(?!wp-content)/gi, '/')
-    .replace(/\/en$/i, '/');
+    .replace(/(?<!\/author)\/en\/(?!wp-content)/gi, '/')
+    .replace(/(?<!\/author)\/en$/i, '/');
 
 const absolutePath = (origin: string, value: string) => {
   const raw = String(value || '').trim();
@@ -148,7 +149,7 @@ export class NewsShareController {
 
     const author = stripHtml(article?.authorName || '');
     const authorHref = withoutEnLocale(
-      String(article?.authorHref || (article?.authorSlug ? `/author/${article.authorSlug}` : '')),
+      String(article?.authorHref || (article?.authorSlug ? `/author/${locale}/${article.authorSlug}` : '')),
     );
     const authorPhoto = String(article?.authorPhotoUrl || '').trim();
     const authorImage =
@@ -240,7 +241,20 @@ export class NewsShareController {
           },
         )
       : '';
-    if (!html) return res.status(404).end();
+    if (!html) {
+      // Nota oculta desde el panel: 410 (Gone) con la app, para que Google la saque del índice y el usuario vea "no encontrada".
+      if (!article && (await this.news.isHiddenSlug(slug, locale))) {
+        const shell = loadNewsIndexHtml();
+        if (shell) {
+          res.setHeader('Cache-Control', 'public, max-age=300');
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+          return res
+            .status(410)
+            .send(shell.replace('</head>', '<meta name="robots" content="noindex, nofollow"></head>'));
+        }
+      }
+      return res.status(404).end();
+    }
     return res.status(200).send(html);
   }
 
@@ -264,7 +278,7 @@ export class NewsShareController {
     if (!author) return res.status(404).end();
 
     const name = stripHtml(author.name || slug);
-    const path = withoutEnLocale(String(author.href || (locale === 'es' ? `/es/author/${slug}` : `/author/${slug}`)));
+    const path = withoutEnLocale(String(author.href || `/author/${locale}/${author.slug || slug}`));
     const url = withoutEnLocale(`${origin}${path}`);
     const descriptionRaw = clip(
       stripHtml(
@@ -304,8 +318,8 @@ export class NewsShareController {
             image: escapeHtml(imageRaw),
             imageAlt: escapeHtml(name),
             jsonLd,
-            hreflangEn: escapeHtml(absolutePath(origin, `/author/${author.slug || slug}`)),
-            hreflangEs: escapeHtml(absolutePath(origin, `/es/author/${author.slug || slug}`)),
+            hreflangEn: escapeHtml(absolutePath(origin, `/author/en/${author.slug || slug}`)),
+            hreflangEs: escapeHtml(absolutePath(origin, `/author/es/${author.slug || slug}`)),
           },
           undefined,
           {

@@ -2375,8 +2375,22 @@ button.na-author-open:disabled {
 
 .na-news-actions {
   display: grid;
-  gap: 8px;
-  min-width: 108px;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  min-width: 180px;
+}
+
+.na-news-actions .na-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  font: 800 12px/1 'DM Sans', sans-serif;
+  letter-spacing: 0;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.na-news-actions .na-btn.wide {
+  grid-column: 1 / -1;
 }
 
 .na-chip.cat {
