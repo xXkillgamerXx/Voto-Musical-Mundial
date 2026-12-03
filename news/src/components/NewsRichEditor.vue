@@ -15,7 +15,11 @@ import {
 } from '../lib/embeds'
 import { formatHtmlForEdit, normalizeEditorHtml } from '../lib/formatHtml'
 
-const props = defineProps<{ defaultAlt?: string }>()
+const props = defineProps<{
+  defaultAlt?: string
+  categories?: Array<{ slug: string; name: string }>
+  tags?: Array<{ slug: string; name: string }>
+}>()
 const content = defineModel<string>({ default: '' })
 const mode = ref<'visual' | 'html'>('visual')
 const editor = ref<HTMLElement | null>(null)
@@ -33,8 +37,48 @@ const escapeAttr = (value: string) =>
 const clampVideoHeight = (value: unknown) =>
   Math.min(900, Math.max(180, Number.parseInt(String(value || ''), 10) || 420))
 
+/** 0 = altura natural; si no, tope en px (mantiene proporción). */
+const clampImageHeight = (value: unknown) => {
+  const n = Number.parseInt(String(value ?? ''), 10)
+  if (!Number.isFinite(n) || n <= 0) return 0
+  return Math.min(900, Math.max(120, n))
+}
+
+/** Ancho en % del artículo (20–100). 0/100 = full. */
+const clampImageWidth = (value: unknown) => {
+  const n = Number.parseInt(String(value ?? ''), 10)
+  if (!Number.isFinite(n) || n <= 0 || n >= 100) return 100
+  return Math.min(100, Math.max(20, n))
+}
+
 const videoStyle = (heightPx: number) =>
   `width:100%;height:${heightPx}px;max-height:${heightPx}px;object-fit:contain;background:#0b1220;border-radius:12px`
+
+const clampImageAlign = (value: unknown) => {
+  const key = String(value || '')
+    .trim()
+    .toLowerCase()
+  if (key === 'left' || key === 'izquierda') return 'left'
+  if (key === 'right' || key === 'derecha') return 'right'
+  if (key === 'center' || key === 'centro') return 'center'
+  return 'none'
+}
+
+const imageAlignClass = (align: string) => {
+  const key = clampImageAlign(align)
+  if (key === 'left') return 'alignleft'
+  if (key === 'right') return 'alignright'
+  if (key === 'center') return 'aligncenter'
+  return ''
+}
+
+const imageStyle = (widthPct: number, heightPx: number) => {
+  const w = clampImageWidth(widthPct)
+  const h = clampImageHeight(heightPx)
+  const widthCss = w >= 100 ? 'width:100%;max-width:100%' : `width:${w}%;max-width:100%`
+  const heightCss = h > 0 ? `height:auto;max-height:${h}px` : 'height:auto'
+  return `${widthCss};${heightCss};object-fit:contain`
+}
 
 const mediaToolbar = (label: string, extra = '') =>
   `<div class="na-media-toolbar" contenteditable="false"><button type="button" class="na-media-drag" draggable="true" title="Arrastrar para mover">⠿</button><span class="na-media-label">${label}</span>${extra}<span class="na-media-actions"><button type="button" class="na-media-move-up" title="Subir">↑</button><button type="button" class="na-media-move-down" title="Bajar">↓</button><button type="button" class="na-media-remove" title="Quitar" aria-label="Quitar">×</button></span></div>`
@@ -105,7 +149,7 @@ const onEditorDragEnd = () => {
 }
 
 const MEDIA_BLOCK_SEL =
-  '.na-media-block, .na-video-block, .na-image-block, .na-embed, .wp-block-video, .wp-block-image'
+  '.na-media-block, .na-video-block, .na-image-block, .na-embed, .na-related-block, .wp-block-video, .wp-block-image'
 
 const isGapParagraph = (el: Element | null | undefined) => {
   if (!el || el.tagName !== 'P') return false
@@ -185,12 +229,26 @@ const editorVideoBlockHtml = (src: string, heightPx: number) => {
   return `<figure class="wp-block-video na-media-block na-video-block" contenteditable="false" data-video-height="${h}">${mediaToolbar('Video', heightControl)}<video src="${safeSrc}" controls playsinline preload="metadata" style="${videoStyle(h)}"></video></figure>`
 }
 
-/** Editor chrome around images (remove). Stripped on save. */
-const editorImageBlockHtml = (src: string, alt: string, caption: string) => {
+/** Editor chrome around images. Props live in the IMAGEN bar; persist on figure/img. */
+const editorImageBlockHtml = (
+  src: string,
+  alt: string,
+  caption: string,
+  widthPct = 100,
+  heightPx = 0,
+  align: string = 'none',
+) => {
+  const w = clampImageWidth(widthPct)
+  const h = clampImageHeight(heightPx)
+  const a = clampImageAlign(align)
+  const alignCls = imageAlignClass(a)
   const safeSrc = escapeAttr(src)
   const safeAlt = escapeAttr(alt)
-  const cap = caption.trim() ? `<figcaption>${escapeAttr(caption.trim())}</figcaption>` : ''
-  return `<figure class="wp-block-image na-media-block na-image-block" contenteditable="false">${mediaToolbar('Imagen')}<img src="${safeSrc}" alt="${safeAlt}" draggable="false" />${cap}</figure>`
+  const safeCaption = escapeAttr(caption.trim())
+  const cap = caption.trim() ? `<figcaption>${safeCaption}</figcaption>` : ''
+  const props = `<span class="na-media-height-wrap"><label>Ancho% <input class="na-image-width" type="number" min="20" max="100" step="5" value="${w}" title="Ancho en % (100 = completo)" /></label><label>Alto <input class="na-image-height" type="number" min="0" max="900" step="10" value="${h}" title="0 = altura natural" /></label><label>Alinear <select class="na-image-align"><option value="none"${a === 'none' ? ' selected' : ''}>Normal</option><option value="left"${a === 'left' ? ' selected' : ''}>Izquierda</option><option value="center"${a === 'center' ? ' selected' : ''}>Centro</option><option value="right"${a === 'right' ? ' selected' : ''}>Derecha</option></select></label><label class="na-image-caption-wrap">Pie <input class="na-image-caption" type="text" maxlength="240" value="${safeCaption}" placeholder="Pie de foto" title="Caption / pie de foto" /></label></span>`
+  const classes = ['wp-block-image', 'na-media-block', 'na-image-block', alignCls].filter(Boolean).join(' ')
+  return `<figure class="${classes}" contenteditable="false" data-image-width="${w}" data-image-height="${h}" data-image-align="${a}">${mediaToolbar('Imagen', props)}<img src="${safeSrc}" alt="${safeAlt}" draggable="false" style="${imageStyle(w, h)}" />${cap}</figure>`
 }
 
 const expandEditorVideos = (html: string) =>
@@ -205,18 +263,59 @@ const expandEditorVideos = (html: string) =>
     },
   )
 
+const readImagePropsFromMarkup = (attrs: string, inner: string) => {
+  const widthFromData = Number(String(attrs).match(/data-image-width=["']?(\d+)/i)?.[1] || 0)
+  const widthFromInput = Number(String(inner).match(/class="na-image-width"[^>]*value=["']?(\d+)/i)?.[1] || 0)
+  const widthFromStyle = Number(String(inner).match(/\bwidth\s*:\s*(\d+)%/i)?.[1] || 0)
+  const heightFromData = Number(String(attrs).match(/data-image-height=["']?(\d+)/i)?.[1] || 0)
+  const heightFromInput = Number(String(inner).match(/class="na-image-height"[^>]*value=["']?(\d+)/i)?.[1] || 0)
+  const heightFromStyle =
+    Number(String(inner).match(/max-height\s*:\s*(\d+)px/i)?.[1] || 0) ||
+    Number(String(inner).match(/height\s*:\s*(\d+)px/i)?.[1] || 0)
+  const alignFromData = String(attrs).match(/data-image-align=["']?([a-z]+)/i)?.[1] || ''
+  const alignFromSelect = String(inner).match(
+    /class="na-image-align"[\s\S]*?<option[^>]*value=["']([^"']+)["'][^>]*selected/i,
+  )?.[1]
+  const alignFromClass = /\balignleft\b/i.test(attrs)
+    ? 'left'
+    : /\balignright\b/i.test(attrs)
+      ? 'right'
+      : /\baligncenter\b/i.test(attrs)
+        ? 'center'
+        : 'none'
+  const captionFromInput = String(inner.match(/class="na-image-caption"[^>]*value=["']([^"']*)["']/i)?.[1] || '')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+  const captionFromFig = String(inner.match(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1] || '')
+    .replace(/<[^>]+>/g, '')
+    .trim()
+  return {
+    width: clampImageWidth(widthFromData || widthFromInput || widthFromStyle || 100),
+    height: clampImageHeight(heightFromData || heightFromInput || heightFromStyle || 0),
+    align: clampImageAlign(alignFromData || alignFromSelect || alignFromClass),
+    caption: captionFromInput || captionFromFig,
+  }
+}
+
 const expandEditorImages = (html: string) =>
   String(html || '').replace(
     /<figure\b([^>]*\bwp-block-image\b[^>]*)>([\s\S]*?)<\/figure>/gi,
-    (_full, _attrs: string, inner: string) => {
-      if (/\bna-image-block\b/.test(_full) && /\bna-media-toolbar\b/.test(inner)) return _full
+    (_full, attrs: string, inner: string) => {
       const src = String(inner.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1] || '').trim()
       if (!src) return _full
       const alt = String(inner.match(/<img\b[^>]*\balt=["']([^"']*)["']/i)?.[1] || '').trim()
-      const caption = String(inner.match(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1] || '')
-        .replace(/<[^>]+>/g, '')
-        .trim()
-      return editorImageBlockHtml(src.replace(/&amp;/g, '&'), alt.replace(/&amp;/g, '&'), caption)
+      const props = readImagePropsFromMarkup(String(attrs || ''), String(inner || ''))
+      return editorImageBlockHtml(
+        src.replace(/&amp;/g, '&'),
+        alt.replace(/&amp;/g, '&'),
+        props.caption,
+        props.width,
+        props.height,
+        props.align,
+      )
     },
   )
 
@@ -237,19 +336,222 @@ const collapseEditorVideos = (html: string) =>
 const collapseEditorImages = (html: string) =>
   String(html || '').replace(
     /<figure\b([^>]*\bwp-block-image\b[^>]*)>([\s\S]*?)<\/figure>/gi,
-    (_full, _attrs: string, inner: string) => {
+    (_full, attrs: string, inner: string) => {
       const src = String(inner.match(/<img\b[^>]*\bsrc=["']([^"']+)["']/i)?.[1] || '').trim()
       if (!src) return ''
       const alt = String(inner.match(/<img\b[^>]*\balt=["']([^"']*)["']/i)?.[1] || '').trim()
-      const caption = String(inner.match(/<figcaption[^>]*>([\s\S]*?)<\/figcaption>/i)?.[1] || '')
-        .replace(/<[^>]+>/g, '')
-        .trim()
-      const cap = caption ? `<figcaption>${caption}</figcaption>` : ''
-      return `<figure class="wp-block-image"><img src="${src}" alt="${alt}" />${cap}</figure>`
+      const props = readImagePropsFromMarkup(String(attrs || ''), String(inner || ''))
+      const cap = props.caption ? `<figcaption>${escapeAttr(props.caption)}</figcaption>` : ''
+      const widthAttr = props.width < 100 ? ` data-image-width="${props.width}"` : ''
+      const heightAttr = props.height > 0 ? ` data-image-height="${props.height}"` : ''
+      const alignAttr = props.align !== 'none' ? ` data-image-align="${props.align}"` : ''
+      const alignCls = imageAlignClass(props.align)
+      const classes = ['wp-block-image', alignCls].filter(Boolean).join(' ')
+      return `<figure class="${classes}"${widthAttr}${heightAttr}${alignAttr}><img src="${src}" alt="${alt}" style="${imageStyle(props.width, props.height)}" />${cap}</figure>`
     },
   )
 
-const collapseEditorMedia = (html: string) => collapseEditorImages(collapseEditorVideos(html))
+const clampRelatedCount = (value: unknown) =>
+  Math.min(6, Math.max(1, Number.parseInt(String(value ?? ''), 10) || 3))
+
+const relatedShortcode = (count: number, tag = '', category = '') => {
+  const parts = [`count="${count}"`]
+  if (tag) parts.push(`tag="${tag}"`)
+  if (category) parts.push(`category="${category}"`)
+  return `[relacionadas ${parts.join(' ')}]`
+}
+
+const relatedSelectOptions = (
+  items: Array<{ slug: string; name: string }>,
+  selected: string,
+  emptyLabel: string,
+) => {
+  const seen = new Set<string>()
+  const rows = [`<option value="">${escapeAttr(emptyLabel)}</option>`]
+  const selectedKey = String(selected || '')
+    .trim()
+    .toLowerCase()
+  if (selectedKey) {
+    const match = items.find((item) => item.slug === selectedKey || item.name.toLowerCase() === selectedKey)
+    if (!match) {
+      rows.push(`<option value="${escapeAttr(selectedKey)}" selected>${escapeAttr(selectedKey)}</option>`)
+      seen.add(selectedKey)
+    }
+  }
+  for (const item of items) {
+    const slug = String(item.slug || '')
+      .trim()
+      .toLowerCase()
+    if (!slug || seen.has(slug)) continue
+    seen.add(slug)
+    const selectedAttr = slug === selectedKey ? ' selected' : ''
+    rows.push(
+      `<option value="${escapeAttr(slug)}"${selectedAttr}>${escapeAttr(item.name || slug)}</option>`,
+    )
+  }
+  return rows.join('')
+}
+
+const relatedEditorBlock = (count: number, tag = '', category = '') => {
+  const n = clampRelatedCount(count)
+  const safeTag = escapeAttr(tag)
+  const safeCategory = escapeAttr(category)
+  const code = relatedShortcode(n, tag, category)
+  const tagList = props.tags || []
+  const categoryList = props.categories || []
+  const sectionName = category
+    ? categoryList.find((item) => item.slug === category)?.name || category
+    : 'la de esta nota'
+  const detail = [
+    `${n} nota${n === 1 ? '' : 's'}`,
+    `Sección: ${sectionName}`,
+    tag ? `Etiqueta: ${tag}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const countOptions = [1, 2, 3, 4, 5, 6]
+    .map((value) => `<option value="${value}"${value === n ? ' selected' : ''}>${value}</option>`)
+    .join('')
+  const tagOptions = relatedSelectOptions(
+    tagList,
+    tag,
+    tagList.length ? 'Auto (de la nota)' : 'Cargando etiquetas…',
+  )
+  const categoryOptions = relatedSelectOptions(
+    categoryList,
+    category,
+    categoryList.length ? 'La de esta nota' : 'Cargando secciones…',
+  )
+  // Props go in their own row (not inside toolbar) so nested </div> never truncates the block.
+  const propsRow = `<div class="na-related-props" contenteditable="false"><label>Sección <select class="na-related-category">${categoryOptions}</select></label><label>Cantidad <select class="na-related-count">${countOptions}</select></label><label>Etiqueta <select class="na-related-tag">${tagOptions}</select></label></div>`
+  return `<figure class="na-related-block na-media-block" contenteditable="false" data-count="${n}" data-tag="${safeTag}" data-category="${safeCategory}">${mediaToolbar('Relacionadas')}${propsRow}<p class="na-related-preview">${escapeAttr(code)}</p><p class="na-related-hint">${escapeAttr(detail)}</p></figure>`
+}
+
+const parseRelatedAttrs = (raw: string) => {
+  const text = String(raw || '')
+  return {
+    count: clampRelatedCount(text.match(/(?:count|cantidad|n)\s*=\s*["']?(\d+)/i)?.[1] || '3'),
+    tag: String(text.match(/(?:tag|etiqueta|etiquetas)\s*=\s*["']?([^\s"'\]]+)/i)?.[1] || '')
+      .trim()
+      .toLowerCase(),
+    category: String(text.match(/(?:category|categoria|categoría)\s*=\s*["']?([^\s"'\]]+)/i)?.[1] || '')
+      .trim()
+      .toLowerCase(),
+  }
+}
+
+const readRelatedSelectValue = (block: string, className: string) => {
+  const re = new RegExp(
+    `class="${className}"[\\s\\S]*?<option[^>]*value=["']([^"']*)["'][^>]*selected|class="${className}"[\\s\\S]*?<option[^>]*selected[^>]*value=["']([^"']*)["']`,
+    'i',
+  )
+  const match = block.match(re)
+  return String(match?.[1] || match?.[2] || '').trim()
+}
+
+const relatedPropsFromBlockHtml = (block: string) => {
+  const count = clampRelatedCount(
+    readRelatedSelectValue(block, 'na-related-count') ||
+      block.match(/\bdata-count=["']?(\d+)/i)?.[1] ||
+      '3',
+  )
+  const tag = String(
+    readRelatedSelectValue(block, 'na-related-tag') ||
+      block.match(/\bdata-tag=["']([^"']*)["']/i)?.[1] ||
+      '',
+  )
+    .trim()
+    .toLowerCase()
+  const category = String(
+    readRelatedSelectValue(block, 'na-related-category') ||
+      block.match(/\bdata-category=["']([^"']*)["']/i)?.[1] ||
+      '',
+  )
+    .trim()
+    .toLowerCase()
+  return { count, tag, category }
+}
+
+/** Match figure/div.na-related-block with correct nesting (toolbar has its own </div>). */
+const replaceRelatedEditorBlocks = (html: string, replacer: (block: string) => string) => {
+  const source = String(html || '')
+  const openRe = /<(figure|div)\b([^>]*\bna-related-block\b[^>]*)>/gi
+  let out = ''
+  let cursor = 0
+  let match: RegExpExecArray | null
+  while ((match = openRe.exec(source))) {
+    const tag = match[1].toLowerCase()
+    const start = match.index
+    let depth = 1
+    let i = openRe.lastIndex
+    while (depth > 0 && i < source.length) {
+      const nextOpen = source.slice(i).search(new RegExp(`<${tag}\\b`, 'i'))
+      const nextClose = source.slice(i).search(new RegExp(`</${tag}>`, 'i'))
+      if (nextClose < 0) {
+        depth = 0
+        break
+      }
+      if (nextOpen >= 0 && nextOpen < nextClose) {
+        depth += 1
+        i += nextOpen + 1
+        continue
+      }
+      depth -= 1
+      i += nextClose
+      if (depth === 0) {
+        i += `</${tag}>`.length
+        const block = source.slice(start, i)
+        out += source.slice(cursor, start) + replacer(block)
+        cursor = i
+        openRe.lastIndex = i
+      } else {
+        i += 1
+      }
+    }
+  }
+  return out + source.slice(cursor)
+}
+
+const stripOrphanRelatedDebris = (html: string) =>
+  String(html || '')
+    .replace(/<p\b[^>]*\bna-related-preview\b[^>]*>[\s\S]*?<\/p>/gi, '')
+    .replace(/<p\b[^>]*\bna-related-hint\b[^>]*>[\s\S]*?<\/p>/gi, '')
+    .replace(/<div\b[^>]*\bna-related-props\b[^>]*>[\s\S]*?<\/div>/gi, '')
+
+const expandEditorRelated = (html: string) => {
+  const rebuilt = replaceRelatedEditorBlocks(html, (block) => {
+    const { count, tag, category } = relatedPropsFromBlockHtml(block)
+    return relatedEditorBlock(count, tag, category)
+  })
+  // Mask finished blocks so orphan cleanup cannot strip their props/preview.
+  const maskedBlocks: string[] = []
+  const masked = rebuilt.replace(
+    /<figure\b[^>]*\bna-related-block\b[\s\S]*?<\/figure>/gi,
+    (block) => {
+      maskedBlocks.push(block)
+      return `<!--MMREL${maskedBlocks.length - 1}-->`
+    },
+  )
+  const cleaned = stripOrphanRelatedDebris(masked).replace(
+    /\[(?:relacionadas|related|mm-related)([^\]]*)\]/gi,
+    (_full, attrsRaw = '') => {
+      const parsed = parseRelatedAttrs(attrsRaw)
+      return relatedEditorBlock(parsed.count, parsed.tag, parsed.category)
+    },
+  )
+  return cleaned.replace(/<!--MMREL(\d+)-->/g, (_, index) => maskedBlocks[Number(index)] || '')
+}
+
+const collapseEditorRelated = (html: string) =>
+  stripOrphanRelatedDebris(
+    replaceRelatedEditorBlocks(html, (block) => {
+      const { count, tag, category } = relatedPropsFromBlockHtml(block)
+      return relatedShortcode(count, tag, category)
+    }),
+  )
+
+const collapseEditorMedia = (html: string) =>
+  collapseEditorRelated(collapseEditorImages(collapseEditorVideos(html)))
 
 const editorSnapshot = () =>
   editor.value
@@ -278,7 +580,9 @@ const fillEditor = async (html: string) => {
   await nextTick()
   if (!editor.value || mode.value !== 'visual') return
   const cleaned = normalizeEditorHtml(html || '')
-  const expanded = expandEditorImages(expandEditorVideos(expandNewsEmbedsForEditor(cleaned)))
+  const expanded = expandEditorRelated(
+    expandEditorImages(expandEditorVideos(expandNewsEmbedsForEditor(cleaned))),
+  )
   // Avoid wiping a non-empty draft with an empty/stale model write.
   if (!cleaned.trim() && editorSnapshot().trim()) return
   if (editor.value.innerHTML === expanded) {
@@ -332,6 +636,54 @@ watch(mode, async (next) => {
   }
   await fillEditor(content.value || '')
 })
+
+const refreshRelatedBlocks = () => {
+  if (mode.value !== 'visual' || !editor.value) return
+  const blocks = Array.from(editor.value.querySelectorAll('.na-related-block')) as HTMLElement[]
+  if (!blocks.length) return
+  for (const block of blocks) {
+    const count = clampRelatedCount(block.dataset.count || '3')
+    const tag = String(block.dataset.tag || '')
+      .trim()
+      .toLowerCase()
+    const category = String(block.dataset.category || '')
+      .trim()
+      .toLowerCase()
+    const next = document.createElement('div')
+    next.innerHTML = relatedEditorBlock(count, tag, category)
+    const replacement = next.firstElementChild
+    if (replacement) block.replaceWith(replacement)
+  }
+  ensureMediaGaps()
+  syncFromEditor()
+}
+
+watch(
+  () => [
+    (props.categories || []).map((item) => item.slug).join(','),
+    (props.tags || []).map((item) => item.slug).join(','),
+  ],
+  () => {
+    refreshRelatedBlocks()
+  },
+)
+
+const onEditorMouseDown = (event: MouseEvent) => {
+  const target = event.target as HTMLElement | null
+  if (!target?.closest('select, input, textarea, label, button')) return
+  // Keep contenteditable from stealing the click before the control opens.
+  event.stopPropagation()
+  const select = target.closest('select')
+  if (!(select instanceof HTMLSelectElement)) return
+  if (typeof select.showPicker !== 'function') return
+  event.preventDefault()
+  select.focus()
+  try {
+    select.showPicker()
+  } catch {
+    /* picker already open */
+  }
+}
 
 const restoreSelection = (range: Range | null) => {
   if (!range || !editor.value) return
@@ -493,6 +845,51 @@ const insertEmbed = (raw: string) => {
   if (expanded.includes('na-embed')) insert(expanded)
 }
 
+const addRelated = async () => {
+  const saved = captureSelection()
+  const result = await askFields(
+    'Insertar noticias relacionadas',
+    [
+      {
+        key: 'count',
+        label: 'Cantidad (1–6)',
+        value: '3',
+        type: 'number',
+        placeholder: '3',
+      },
+      {
+        key: 'tag',
+        label: 'Etiqueta (opcional, slug)',
+        value: '',
+        optional: true,
+        placeholder: 'bts',
+      },
+      {
+        key: 'category',
+        label: 'Categoría (opcional, slug)',
+        value: '',
+        optional: true,
+        placeholder: 'kpop',
+      },
+    ],
+    'Deja etiqueta/categoría vacías para usar las de esta nota.',
+  )
+  if (!result) {
+    restoreSelection(saved)
+    return
+  }
+  const count = Math.min(6, Math.max(1, Number.parseInt(String(result.count || '3'), 10) || 3))
+  const tag = String(result.tag || '')
+    .trim()
+    .toLowerCase()
+  const category = String(result.category || '')
+    .trim()
+    .toLowerCase()
+  restoreSelection(saved)
+  run('insertHTML', `${relatedEditorBlock(count, tag, category)}<p><br></p>`)
+  ensureMediaGaps()
+}
+
 const addEmbed = async () => {
   const saved = captureSelection()
   const url = (
@@ -576,9 +973,131 @@ const onEditorClick = (event: MouseEvent) => {
   }
 }
 
+const syncImageBlockProps = (block: HTMLElement) => {
+  const img = block.querySelector('img') as HTMLImageElement | null
+  if (!img) return
+  const widthInput = block.querySelector('.na-image-width') as HTMLInputElement | null
+  const heightInput = block.querySelector('.na-image-height') as HTMLInputElement | null
+  const alignSelect = block.querySelector('.na-image-align') as HTMLSelectElement | null
+  const captionInput = block.querySelector('.na-image-caption') as HTMLInputElement | null
+  const w = clampImageWidth(widthInput?.value || block.dataset.imageWidth || 100)
+  const h = clampImageHeight(heightInput?.value || block.dataset.imageHeight || 0)
+  const a = clampImageAlign(alignSelect?.value || block.dataset.imageAlign || 'none')
+  const caption = String(captionInput?.value || '').trim()
+  if (widthInput) widthInput.value = String(w)
+  if (heightInput) heightInput.value = String(h)
+  if (alignSelect) alignSelect.value = a
+  block.dataset.imageWidth = String(w)
+  block.dataset.imageHeight = String(h)
+  block.dataset.imageAlign = a
+  block.classList.remove('alignleft', 'aligncenter', 'alignright')
+  const alignCls = imageAlignClass(a)
+  if (alignCls) block.classList.add(alignCls)
+  img.setAttribute('style', imageStyle(w, h))
+  let fig = block.querySelector('figcaption')
+  if (caption) {
+    if (!fig) {
+      fig = document.createElement('figcaption')
+      block.appendChild(fig)
+    }
+    fig.textContent = caption
+  } else if (fig) {
+    fig.remove()
+  }
+  syncFromEditor()
+}
+
+const isImagePropControl = (target: HTMLElement | null) =>
+  Boolean(
+    target?.classList.contains('na-image-height') ||
+      target?.classList.contains('na-image-width') ||
+      target?.classList.contains('na-image-align') ||
+      target?.classList.contains('na-image-caption'),
+  )
+
+const isRelatedPropControl = (target: HTMLElement | null) =>
+  Boolean(
+    target?.classList.contains('na-related-count') ||
+      target?.classList.contains('na-related-tag') ||
+      target?.classList.contains('na-related-category'),
+  )
+
+const markSelect = (select: HTMLSelectElement | null, value: string) => {
+  if (!select) return
+  select.value = value
+  for (const option of Array.from(select.options)) {
+    if (option.value === value) option.setAttribute('selected', '')
+    else option.removeAttribute('selected')
+  }
+}
+
+const syncRelatedBlockProps = (block: HTMLElement) => {
+  const countSelect = block.querySelector('.na-related-count') as HTMLSelectElement | null
+  const tagSelect = block.querySelector('.na-related-tag') as HTMLSelectElement | null
+  const categorySelect = block.querySelector('.na-related-category') as HTMLSelectElement | null
+  const count = clampRelatedCount(countSelect?.value || block.dataset.count || 3)
+  const tag = String(tagSelect?.value || '')
+    .trim()
+    .toLowerCase()
+  const category = String(categorySelect?.value || '')
+    .trim()
+    .toLowerCase()
+  markSelect(countSelect, String(count))
+  markSelect(tagSelect, tag)
+  markSelect(categorySelect, category)
+  block.dataset.count = String(count)
+  block.dataset.tag = tag
+  block.dataset.category = category
+  const code = relatedShortcode(count, tag, category)
+  const sectionName = category
+    ? (props.categories || []).find((item) => item.slug === category)?.name || category
+    : 'la de esta nota'
+  const detail = [
+    `${count} nota${count === 1 ? '' : 's'}`,
+    `Sección: ${sectionName}`,
+    tag ? `Etiqueta: ${tag}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const preview = block.querySelector('.na-related-preview')
+  const hint = block.querySelector('.na-related-hint')
+  if (preview) preview.textContent = code
+  if (hint) hint.textContent = detail
+  syncFromEditor()
+}
+
+const onEditorFieldInput = (event: Event) => {
+  const target = event.target as HTMLElement | null
+  if (isImagePropControl(target)) {
+    const block = target?.closest('.na-image-block') as HTMLElement | null
+    if (block) syncImageBlockProps(block)
+    return
+  }
+  if (isRelatedPropControl(target)) {
+    const block = target?.closest('.na-related-block') as HTMLElement | null
+    if (block) syncRelatedBlockProps(block)
+    return
+  }
+  if (target?.classList.contains('na-video-height')) {
+    onEditorInputVideoHeight(event)
+    return
+  }
+  syncFromEditor()
+}
+
 const onEditorInputVideoHeight = (event: Event) => {
-  const target = event.target as HTMLInputElement | null
-  if (!target?.classList.contains('na-video-height')) return
+  const target = event.target as HTMLElement | null
+  if (isImagePropControl(target)) {
+    const block = target?.closest('.na-image-block') as HTMLElement | null
+    if (block) syncImageBlockProps(block)
+    return
+  }
+  if (isRelatedPropControl(target)) {
+    const block = target?.closest('.na-related-block') as HTMLElement | null
+    if (block) syncRelatedBlockProps(block)
+    return
+  }
+  if (!(target instanceof HTMLInputElement) || !target.classList.contains('na-video-height')) return
   const block = target.closest('.na-video-block') as HTMLElement | null
   const video = block?.querySelector('video') as HTMLVideoElement | null
   if (!block || !video) return
@@ -702,10 +1221,28 @@ const insertUploadedMedia = async (file: File, opts?: { askSeo?: boolean }) => {
     const suggested = String(props.defaultAlt || '').trim() || titleBase || 'Imagen'
     let alt = suggested
     let caption = ''
+    let widthPct = 100
+    let heightPx = 0
     if (opts?.askSeo !== false) {
       const seo = await askFields('Datos de la imagen', [
         { key: 'alt', label: 'Texto alternativo (SEO)', value: suggested },
         { key: 'caption', label: 'Pie de foto (opcional)', value: '', optional: true },
+        {
+          key: 'width',
+          label: 'Ancho % (100 = completo)',
+          value: '100',
+          type: 'number',
+          optional: true,
+          placeholder: '100',
+        },
+        {
+          key: 'height',
+          label: 'Alto máx. px (0 = natural)',
+          value: '0',
+          type: 'number',
+          optional: true,
+          placeholder: '0',
+        },
       ])
       if (!seo) {
         restoreSelection(saved)
@@ -713,9 +1250,14 @@ const insertUploadedMedia = async (file: File, opts?: { askSeo?: boolean }) => {
       }
       alt = seo.alt || suggested
       caption = seo.caption || ''
+      widthPct = clampImageWidth(seo.width || 100)
+      heightPx = clampImageHeight(seo.height || 0)
       restoreSelection(saved)
     }
-    run('insertHTML', `${editorImageBlockHtml(url, alt.trim() || suggested, caption)}<p><br></p>`)
+    run(
+      'insertHTML',
+      `${editorImageBlockHtml(url, alt.trim() || suggested, caption, widthPct, heightPx)}<p><br></p>`,
+    )
     ensureMediaGaps()
     const block = editor.value?.querySelector('.na-media-block.na-image-block:last-of-type') || null
     placeCaretAfter(block)
@@ -822,6 +1364,9 @@ onMounted(() => {
         <span></span>
         <button type="button" title="Enlace" @mousedown.prevent @click="addLink">Link</button>
         <button type="button" title="Pegar enlace de YouTube u otro embed" @mousedown.prevent @click="addEmbed">Embed</button>
+        <button type="button" title="Insertar bloque de noticias relacionadas (shortcode)" @mousedown.prevent @click="addRelated">
+          Relacionadas
+        </button>
         <button type="button" title="Insertar foto, GIF o video (mp4/webm). Videos grandes se comprimen solos." :disabled="uploading" @mousedown.prevent @click="addImage">
           {{ uploading ? '…' : 'Foto/Video' }}
         </button>
@@ -860,8 +1405,9 @@ onMounted(() => {
       class="na-wp-visual"
       contenteditable="true"
       data-placeholder="Empieza a escribir el contenido…"
-      @input="syncFromEditor"
+      @input="onEditorFieldInput"
       @paste="onPaste"
+      @mousedown="onEditorMouseDown"
       @click="onEditorClick"
       @change="onEditorInputVideoHeight"
       @dragstart="onEditorDragStart"

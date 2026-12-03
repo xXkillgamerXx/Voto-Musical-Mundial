@@ -741,28 +741,64 @@ const loadCountry = async (code: string) => {
   }
 }
 
-const CHART_SEO_TITLES: Record<string, string> = {
-  radio: 'US Radio Airplay Chart – Most Played Songs This Week',
-  spotify: 'Spotify Global Daily Chart – Most Streamed Songs Today',
-  listeners: 'Spotify Monthly Listeners Chart – Top Artists Right Now',
-  youtube: 'YouTube Most Viewed Videos – Last 24 Hours',
-  trending: 'YouTube Trending Worldwide – Top Videos Right Now',
-  countries: 'YouTube No. 1 Videos by Country – Top Song Per Country',
+const CHART_SEO: Record<string, { en: string; es: string; descEn: string; descEs: string }> = {
+  radio: {
+    en: 'US Radio Airplay Chart – Most Played Songs This Week | Music Mundial',
+    es: 'Ranking Radio EE. UU. – Canciones más tocadas esta semana | Music Mundial',
+    descEn: 'US Radio Airplay Chart: most played songs on US radio this week (spins and audience) on Music Mundial.',
+    descEs: 'Ranking de radio en EE. UU.: descubre las canciones más tocadas esta semana (spins y audiencia) en Music Mundial.',
+  },
+  spotify: {
+    en: 'Spotify Global Daily Chart – Most Streamed Songs Today | Music Mundial',
+    es: 'Spotify Global Diario – Canciones más escuchadas hoy | Music Mundial',
+    descEn: 'Spotify Global Daily Chart: the most streamed songs worldwide today on Spotify, updated daily on Music Mundial.',
+    descEs: 'Ranking diario global de Spotify: descubre las canciones más escuchadas hoy en todo el mundo en Music Mundial.',
+  },
+  listeners: {
+    en: 'Spotify Monthly Listeners Chart – Top Artists Right Now | Music Mundial',
+    es: 'Oyentes mensuales de Spotify – Top artistas ahora | Music Mundial',
+    descEn: 'Spotify Monthly Listeners Chart: top artists with the most monthly listeners right now on Spotify.',
+    descEs: 'Ranking de oyentes mensuales de Spotify: los artistas con más oyentes ahora mismo en Music Mundial.',
+  },
+  youtube: {
+    en: 'YouTube Most Viewed Videos – Last 24 Hours | Music Mundial',
+    es: 'YouTube Videos más vistos – Últimas 24 horas | Music Mundial',
+    descEn: 'YouTube Most Viewed Videos in the last 24 hours: top music videos ranked by daily views on Music Mundial.',
+    descEs: 'Videos más vistos en YouTube en las últimas 24 horas: el ranking diario de videos musicales en Music Mundial.',
+  },
+  trending: {
+    en: 'YouTube Trending Worldwide – Top Videos Right Now | Music Mundial',
+    es: 'YouTube Tendencias mundiales – Top videos ahora | Music Mundial',
+    descEn: 'YouTube Trending Worldwide: the top trending music videos globally right now on Music Mundial.',
+    descEs: 'Tendencias mundiales de YouTube: los videos musicales en tendencia ahora mismo en Music Mundial.',
+  },
+  countries: {
+    en: 'YouTube No. 1 Videos by Country – Top Song Per Country | Music Mundial',
+    es: 'YouTube Nº 1 por país – Canción top de cada país | Music Mundial',
+    descEn: 'YouTube No. 1 Videos by Country: the top #1 song in every country right now on Music Mundial.',
+    descEs: 'Nº 1 de YouTube por país: la canción número uno en cada país ahora mismo en Music Mundial.',
+  },
 }
 
 const syncChartSeo = () => {
   const board = boards.value.find((item) => item.id === activeBoard.value) || boards.value[0]
+  const locale = loc.value === 'es' ? 'es' : 'en'
+  const pack = CHART_SEO[activeBoard.value]
   const seoTitle =
-    CHART_SEO_TITLES[activeBoard.value] ||
+    (pack ? pack[locale] : '') ||
     (board ? `${board.title} — Music Mundial` : `${t(loc.value, 'navCharts')} — Music Mundial`)
+  const seoDescription =
+    (pack ? (locale === 'es' ? pack.descEs : pack.descEn) : '') ||
+    board?.description ||
+    t(loc.value, 'chartsBlurb')
   const slug = chartBoardSlug(activeBoard.value)
   applyNewsSeo({
     type: 'website',
     locale: loc.value,
     title: seoTitle,
-    exactTitle: Boolean(CHART_SEO_TITLES[activeBoard.value]),
+    exactTitle: Boolean(pack),
     shareTitle: seoTitle,
-    description: board?.description || t(loc.value, 'chartsBlurb'),
+    description: seoDescription,
     path: chartsPath(activeBoard.value),
     image: coverOf(data.value?.daily?.tracks?.[0]) || '/images/portada-1600x900.jpg',
     imageAlt: seoTitle,

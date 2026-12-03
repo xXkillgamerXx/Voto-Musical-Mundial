@@ -18,6 +18,12 @@ import { ListNewsDto } from './dto/list-news.dto';
 import { UpsertNewsPostDto } from './dto/upsert-news-post.dto';
 import { NewsLocale, NewsMysqlService } from './news-mysql';
 import { ensureImageAlts, ensureImageLayout, expandNewsEmbeds, firstYoutubeEmbed, plainExcerpt, rssBodyHtml, sanitizeNewsHtml, youtubeVideoIds } from './news-html';
+import {
+  hasRelatedShortcode,
+  replaceRelatedShortcodes,
+  type RelatedShortcodeItem,
+  type RelatedShortcodeOpts,
+} from './news-related-shortcode';
 import { NewsSitemapService } from './news-sitemap.service';
 import {
   SITE_PAGE_META_KEY,
@@ -535,12 +541,16 @@ export class NewsService {
     const [card] = await this.withAuthors(locale, [toCard(post, cats.get(post.ID) || [], locale)]);
     const tags = await this.tagsFor(locale, [post.ID]);
     const author = post.author_nicename ? await this.authorProfile(locale, post.author_nicename) : null;
+    const content = await this.expandRelatedInHtml(locale, String(post.post_content || ''), {
+      postId: post.ID,
+      postName: post.post_name,
+    });
     return {
       ...card,
       authorBio: author?.bio || '',
       authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
       authorPostCount: author?.postCount || 0,
-      content: post.post_content || '',
+      content,
       videos: youtubeVideoIds(post.post_content || ''),
       tags: (tags.get(post.ID) || []).map((item) => ({ slug: item.slug, name: item.name })),
       alternate: await this.alternateFor(locale, post),
@@ -1431,13 +1441,25 @@ export class NewsService {
 
   /** ¿Existe una nota oculta con este slug? Sirve para responder 410 en la URL pública. */
   async isHiddenSlug(slug: string, localeValue?: string) {
+    return this.isGoneSlug(slug, localeValue);
+  }
+
+  /**
+   * ¿Hay una nota con este slug que ya no es pública? (oculta, papelera, borrador, etc.)
+   * SEO: esas URLs deben responder 410 Gone, no 200 del SPA.
+   */
+  async isGoneSlug(slug: string, localeValue?: string) {
     const locale = this.mysql.locale(localeValue);
     const key = String(slug || '').trim();
     if (!key) return false;
     const rows = await this.mysql.query<{ ID: number }>(
       locale,
-      `SELECT ID FROM wpgn_posts WHERE post_type = 'post' AND post_status = ? AND post_name = ? LIMIT 1`,
-      [HIDDEN_POST_STATUS, key],
+      `SELECT ID FROM wpgn_posts
+       WHERE post_type = 'post'
+         AND post_name = ?
+         AND post_status <> 'publish'
+       LIMIT 1`,
+      [key],
     );
     return rows.length > 0;
   }
@@ -1466,7 +1488,7 @@ export class NewsService {
        JOIN wpgn_term_taxonomy tt ON tt.term_id = t.term_id AND tt.taxonomy = 'post_tag'
        ${query ? 'WHERE t.name LIKE ? OR t.slug LIKE ?' : ''}
        ORDER BY tt.count DESC, t.name ASC
-       LIMIT 40`,
+       LIMIT ${query ? 40 : 250}`,
       query ? [like, like] : [],
     );
     return serialize(
@@ -2800,9 +2822,17 @@ export class NewsService {
       authorBio: author?.bio || '',
       authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
       authorPostCount: author?.postCount || 0,
-      content: ensureImageAlts(
-        ensureImageLayout(expandNewsEmbeds(sanitizeNewsHtml(post.post_content))),
-        String(post.post_title || card.title || ''),
+      content: await this.expandRelatedInHtml(
+        locale,
+        ensureImageAlts(
+          ensureImageLayout(expandNewsEmbeds(sanitizeNewsHtml(post.post_content))),
+          String(post.post_title || card.title || ''),
+        ),
+        {
+          postId: post.ID,
+          postName: post.post_name,
+          fallback: relatedPool,
+        },
       ),
       tags: postTags.map((item) => ({ slug: item.slug, name: item.name })),
       attachments,
@@ -2810,6 +2840,122 @@ export class NewsService {
       alternate,
       related: relatedPool.filter((item) => item.slug !== post.post_name).slice(0, 6),
     });
+  }
+
+  /** Expande [relacionadas count="3"] / [related tag="bts"] a la lista HTML mid-article. */
+  private async expandRelatedInHtml(
+    locale: NewsLocale,
+    html: string,
+    ctx: {
+      postId: number;
+      postName: string;
+      fallback?: RelatedShortcodeItem[];
+    },
+  ) {
+    if (!hasRelatedShortcode(html)) return html;
+    let fallback = (ctx.fallback || []).filter(
+      (item) => String((item as { slug?: string }).slug || '') !== ctx.postName,
+    );
+    if (!fallback.length) {
+      const tags = await this.tagsFor(locale, [ctx.postId]);
+      const tagSlugs = (tags.get(ctx.postId) || []).map((item) => item.slug).filter(Boolean).slice(0, 3);
+      const cats = await this.categoriesFor(locale, [ctx.postId]);
+      const categorySlugs = (cats.get(ctx.postId) || []).slice(0, 1).map((item) => item.slug);
+      const seen = new Set<string>([String(ctx.postId), ctx.postName]);
+      const pool: RelatedShortcodeItem[] = [];
+      for (const tag of tagSlugs) {
+        const feed = await this.loadPosts(locale, {
+          page: 1,
+          limit: 6,
+          tag,
+          excludeId: ctx.postId,
+          skipCount: true,
+          light: true,
+          order: 'comments',
+        });
+        for (const item of feed.items) {
+          if (seen.has(item.id) || seen.has(item.slug)) continue;
+          seen.add(item.id);
+          seen.add(item.slug);
+          pool.push(item);
+          if (pool.length >= 6) break;
+        }
+        if (pool.length >= 6) break;
+      }
+      if (pool.length < 3 && categorySlugs.length) {
+        const feed = await this.loadPosts(locale, {
+          page: 1,
+          limit: 6,
+          slugs: categorySlugs,
+          excludeId: ctx.postId,
+          skipCount: true,
+          light: true,
+        });
+        for (const item of feed.items) {
+          if (seen.has(item.id) || seen.has(item.slug)) continue;
+          seen.add(item.id);
+          seen.add(item.slug);
+          pool.push(item);
+          if (pool.length >= 6) break;
+        }
+      }
+      fallback = pool;
+    }
+    const cache = new Map<string, RelatedShortcodeItem[]>();
+
+    const loadFor = async (opts: RelatedShortcodeOpts) => {
+      const key = `${opts.tag}|${opts.category}|${opts.count}`;
+      if (cache.has(key)) return cache.get(key)!;
+      if (!opts.tag && !opts.category) {
+        cache.set(key, fallback.slice(0, opts.count));
+        return cache.get(key)!;
+      }
+      const feed = await this.loadPosts(locale, {
+        page: 1,
+        limit: opts.count,
+        ...(opts.tag ? { tag: opts.tag } : {}),
+        ...(opts.category ? { slugs: [opts.category] } : {}),
+        excludeId: ctx.postId,
+        skipCount: true,
+        light: true,
+      });
+      const items = feed.items.filter((item) => item.slug !== ctx.postName).slice(0, opts.count);
+      cache.set(key, items);
+      return items;
+    };
+
+    // Preload each unique shortcode option set (async), then sync-replace.
+    const unique: RelatedShortcodeOpts[] = [];
+    const seen = new Set<string>();
+    for (const match of String(html).matchAll(/\[(?:relacionadas|related|mm-related)([^\]]*)\]/gi)) {
+      const raw = String(match[1] || '');
+      const countMatch = raw.match(/(?:count|cantidad|n)\s*=\s*["']?(\d+)/i);
+      const tagMatch = raw.match(/(?:tag|etiqueta|etiquetas)\s*=\s*["']?([^\s"'\]]+)/i);
+      const catMatch = raw.match(/(?:category|categoria|categoría)\s*=\s*["']?([^\s"'\]]+)/i);
+      const opts: RelatedShortcodeOpts = {
+        count: Math.min(6, Math.max(1, Number.parseInt(countMatch?.[1] || '3', 10) || 3)),
+        tag: String(tagMatch?.[1] || '')
+          .trim()
+          .toLowerCase(),
+        category: String(catMatch?.[1] || '')
+          .trim()
+          .toLowerCase(),
+      };
+      const key = `${opts.tag}|${opts.category}|${opts.count}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(opts);
+    }
+    await Promise.all(unique.map((opts) => loadFor(opts)));
+
+    return replaceRelatedShortcodes(
+      html,
+      (opts) => {
+        const key = `${opts.tag}|${opts.category}|${opts.count}`;
+        return (cache.get(key) || fallback).slice(0, opts.count);
+      },
+      locale,
+    );
   }
 
   private async alternateFor(locale: NewsLocale, post: PostRow, includeDrafts = false) {

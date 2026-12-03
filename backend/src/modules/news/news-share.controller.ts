@@ -145,7 +145,12 @@ export class NewsShareController {
     const published = toIsoUtc(article?.publishedAt);
     const modified = toIsoUtc(article?.modifiedAt || article?.publishedAt);
     const ogImageType = imageType(imageRaw);
-    if (!article) return res.status(404).end();
+    if (!article) {
+      // Oculta / papelera / borrador → 410. Nunca existió → 404.
+      // Siempre con shell HTML + noindex (no soft-404 200 del SPA en nginx).
+      const gone = await this.news.isGoneSlug(slug, locale);
+      return this.sendMissingArticle(res, gone ? 410 : 404);
+    }
 
     const author = stripHtml(article?.authorName || '');
     const authorHref = withoutEnLocale(
@@ -242,20 +247,23 @@ export class NewsShareController {
         )
       : '';
     if (!html) {
-      // Nota oculta desde el panel: 410 (Gone) con la app, para que Google la saque del índice y el usuario vea "no encontrada".
-      if (!article && (await this.news.isHiddenSlug(slug, locale))) {
-        const shell = loadNewsIndexHtml();
-        if (shell) {
-          res.setHeader('Cache-Control', 'public, max-age=300');
-          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-          return res
-            .status(410)
-            .send(shell.replace('</head>', '<meta name="robots" content="noindex, nofollow"></head>'));
-        }
-      }
-      return res.status(404).end();
+      const gone = await this.news.isGoneSlug(slug, locale);
+      return this.sendMissingArticle(res, gone ? 410 : 404);
     }
     return res.status(200).send(html);
+  }
+
+  /** HTML de la app con status real (404/410) para SEO; evita el soft-200 del fallback SPA. */
+  private sendMissingArticle(res: Response, status: 404 | 410) {
+    const shell = loadNewsIndexHtml();
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (shell) {
+      return res
+        .status(status)
+        .send(shell.replace('</head>', '<meta name="robots" content="noindex, nofollow"></head>'));
+    }
+    return res.status(status).end();
   }
 
   @Get('share-author/:slug')

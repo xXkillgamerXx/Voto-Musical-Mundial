@@ -1235,12 +1235,11 @@ html[data-theme='dark'] .na-ok {
 }
 
 .na-form-side {
-  position: sticky;
-  top: 88px;
+  position: static;
   align-self: start;
-  max-height: calc(100dvh - 104px);
-  overflow: auto;
-  padding-right: 4px;
+  max-height: none;
+  overflow: visible;
+  padding-right: 0;
 }
 
 .na-form-main {
@@ -1609,6 +1608,60 @@ html[data-theme='dark'] .na-ok {
   cursor: default;
 }
 
+.na-wp-visual .na-related-block {
+  position: relative;
+  display: block;
+  margin: 12px 0;
+  padding: 0 0 12px;
+  border: 1px dashed color-mix(in srgb, #3b82f6 55%, var(--line));
+  border-radius: 14px;
+  background: color-mix(in srgb, #3b82f6 10%, var(--card));
+  cursor: default;
+  overflow: visible;
+}
+
+.na-wp-visual .na-related-block .na-media-toolbar {
+  overflow: visible;
+  flex-wrap: wrap;
+}
+
+.na-wp-visual .na-related-props,
+.na-form .na-wp-visual .na-related-props {
+  display: flex !important;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--off, #1f2937) 70%, transparent);
+}
+
+.na-form .na-wp-visual .na-related-props label,
+.na-wp-visual .na-related-props label {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  margin: 0 !important;
+  padding: 0;
+  line-height: 1;
+  font: 700 12px/1 Manrope, sans-serif;
+  color: var(--sub, #94a3b8);
+  white-space: nowrap;
+}
+
+.na-wp-visual .na-related-preview {
+  margin: 10px 14px 0;
+  color: var(--ink);
+  font: 700 13px/1.4 Manrope, sans-serif;
+}
+
+.na-wp-visual .na-related-hint {
+  margin: 4px 14px 0;
+  color: var(--sub);
+  font: 600 12px/1.35 Manrope, sans-serif;
+}
+
 .na-wp-visual .na-embed > .na-media-toolbar {
   position: relative;
   z-index: 2;
@@ -1975,8 +2028,8 @@ button.na-author-open:disabled {
   display: grid;
   gap: 6px;
   margin-top: 10px;
-  max-height: 240px;
-  overflow: auto;
+  max-height: none;
+  overflow: visible;
 }
 
 .na-check,
@@ -2007,6 +2060,41 @@ button.na-author-open:disabled {
 .na-form-actions {
   display: grid;
   gap: 10px;
+}
+
+.na-form-savebar {
+  position: fixed;
+  left: 268px;
+  right: 0;
+  bottom: 0;
+  z-index: 45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card, #111827) 94%, #000);
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(12px);
+}
+
+.na-form-savebar .na-btn {
+  min-height: 42px;
+}
+
+.na-form-savebar .na-btn.solid {
+  min-width: 168px;
+}
+
+.na-form {
+  padding-bottom: 88px;
+}
+
+@media (max-width: 980px) {
+  .na-form-savebar {
+    left: 0;
+  }
 }
 
 .na-tag-list {
@@ -2133,22 +2221,108 @@ button.na-author-open:disabled {
 
 .na-wp-visual .na-media-height-wrap,
 .na-wp-visual .na-video-height-wrap {
-  display: inline-flex;
+  display: inline-flex !important;
   align-items: center;
-  gap: 6px;
-  margin-right: auto;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 0 auto 0 0 !important;
   color: var(--sub, #94a3b8);
   font: 700 12px/1 Manrope, sans-serif;
 }
 
-.na-wp-visual .na-video-height {
-  width: 72px;
-  padding: 4px 6px;
+.na-form .na-wp-visual .na-media-height-wrap label,
+.na-wp-visual .na-media-height-wrap label {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 6px;
+  margin: 0 !important;
+  padding: 0;
+  line-height: 1;
+  font: inherit;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.na-form .na-wp-visual .na-video-height,
+.na-form .na-wp-visual .na-image-height,
+.na-form .na-wp-visual .na-image-width,
+.na-form .na-wp-visual .na-image-align,
+.na-form .na-wp-visual .na-image-caption,
+.na-form .na-wp-visual .na-related-count,
+.na-form .na-wp-visual .na-related-tag,
+.na-form .na-wp-visual .na-related-category,
+.na-wp-visual .na-video-height,
+.na-wp-visual .na-image-height,
+.na-wp-visual .na-image-width,
+.na-wp-visual .na-image-align,
+.na-wp-visual .na-image-caption,
+.na-wp-visual .na-related-count,
+.na-wp-visual .na-related-tag,
+.na-wp-visual .na-related-category {
+  box-sizing: border-box;
+  width: 58px !important;
+  min-width: 58px !important;
+  max-width: 58px !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  margin: 0 !important;
+  padding: 0 6px !important;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--card, #0b1220);
   color: var(--ink, #e5e7eb);
-  font: 700 12px/1 Manrope, sans-serif;
+  font: 700 12px/28px Manrope, sans-serif !important;
+  vertical-align: middle;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.na-form .na-wp-visual .na-image-align,
+.na-wp-visual .na-image-align {
+  width: 108px !important;
+  min-width: 108px !important;
+  max-width: 108px !important;
+  appearance: auto;
+  -moz-appearance: auto;
+}
+
+.na-form .na-wp-visual .na-related-count,
+.na-wp-visual .na-related-count {
+  width: 64px !important;
+  min-width: 64px !important;
+  max-width: 64px !important;
+  appearance: auto;
+  -moz-appearance: auto;
+}
+
+.na-form .na-wp-visual .na-image-caption,
+.na-wp-visual .na-image-caption {
+  width: min(220px, 34vw) !important;
+  min-width: 120px !important;
+  max-width: 260px !important;
+}
+
+.na-form .na-wp-visual .na-related-tag,
+.na-wp-visual .na-related-tag,
+.na-form .na-wp-visual .na-related-category,
+.na-wp-visual .na-related-category {
+  width: min(220px, 36vw) !important;
+  min-width: 160px !important;
+  max-width: 260px !important;
+  appearance: auto;
+  -moz-appearance: auto;
+  position: relative;
+  z-index: 3;
+}
+
+.na-wp-visual .na-video-height::-webkit-outer-spin-button,
+.na-wp-visual .na-video-height::-webkit-inner-spin-button,
+.na-wp-visual .na-image-height::-webkit-outer-spin-button,
+.na-wp-visual .na-image-height::-webkit-inner-spin-button,
+.na-wp-visual .na-image-width::-webkit-outer-spin-button,
+.na-wp-visual .na-image-width::-webkit-inner-spin-button {
+  margin: 0;
+  -webkit-appearance: none;
 }
 
 .na-wp-visual .na-media-actions {
@@ -2233,6 +2407,22 @@ button.na-author-open:disabled {
   height: auto;
   margin: 0;
   border-radius: 0;
+  object-fit: contain;
+}
+
+.na-wp-visual .na-image-block.alignleft {
+  margin-right: auto;
+  max-width: min(48%, 420px);
+}
+
+.na-wp-visual .na-image-block.alignright {
+  margin-left: auto;
+  max-width: min(48%, 420px);
+}
+
+.na-wp-visual .na-image-block.aligncenter {
+  margin-left: auto;
+  margin-right: auto;
 }
 
 .na-wp-visual .na-media-block figcaption,

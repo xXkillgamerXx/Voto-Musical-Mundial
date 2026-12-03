@@ -90,6 +90,7 @@ const form = ref({
   attachments: [] as Attachment[],
 })
 const categories = ref<Category[]>([])
+const tagOptions = ref<Array<{ slug: string; name: string }>>([])
 const wpAuthors = ref<WpAuthor[]>([])
 const me = ref<Account | null>(null)
 const tagDraft = ref('')
@@ -315,6 +316,17 @@ const loadLookups = async (locale: 'es' | 'en') => {
     categories.value = Array.isArray(cats) ? cats : []
   } catch {
     categories.value = []
+  }
+  try {
+    const tags = await withTimeout(getAdminNewsTags(locale), 15000).catch(() => [])
+    tagOptions.value = (Array.isArray(tags) ? tags : [])
+      .map((item: { slug?: string; name?: string }) => ({
+        slug: String(item.slug || '').trim().toLowerCase(),
+        name: String(item.name || item.slug || '').trim(),
+      }))
+      .filter((item) => item.slug)
+  } catch {
+    tagOptions.value = []
   }
   try {
     const authors = await withTimeout(getAdminNewsAuthors(locale), 15000).catch(() => [])
@@ -852,7 +864,12 @@ onUnmounted(() => {
           </div>
           <small>{{ primaryHref }}</small>
         </label>
-        <NewsRichEditor v-model="form.content" :default-alt="form.title" />
+        <NewsRichEditor
+          v-model="form.content"
+          :default-alt="form.title"
+          :categories="visibleCategories"
+          :tags="tagOptions"
+        />
       </article>
 
       <aside class="na-form-side">
@@ -1126,14 +1143,14 @@ onUnmounted(() => {
           </template>
         </article>
 
-        <div class="na-form-actions">
-          <button class="na-btn solid" type="button" :disabled="saving" @click="save">
-            {{ saving ? 'Guardando…' : isEditing ? 'Guardar cambios' : 'Crear noticia' }}
-          </button>
-          <button type="button" class="na-btn" @click="requestLeave('/es/admin/noticias')">Volver</button>
-        </div>
       </aside>
     </form>
+    <div v-if="!loading" class="na-form-savebar">
+      <button class="na-btn solid" type="button" :disabled="saving" @click="save">
+        {{ saving ? 'Guardando…' : isEditing ? 'Guardar cambios' : 'Crear noticia' }}
+      </button>
+      <button type="button" class="na-btn" @click="requestLeave('/es/admin/noticias')">Volver</button>
+    </div>
 
     <div v-if="leaveOpen" class="na-modal" @click.self="closeLeaveModal">
       <div class="na-modal-card" role="dialog" aria-modal="true" aria-labelledby="na-leave-title">
