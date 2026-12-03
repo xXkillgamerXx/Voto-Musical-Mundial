@@ -11,6 +11,7 @@ const props = defineProps<{ slug: string; locale: 'es' | 'en' }>()
 type PageHero = {
   key: string
   tone: string
+  eyebrow: string
   lead: string
   accent: string
   blurb: string
@@ -22,6 +23,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     es: {
       key: 'about',
       tone: 'about',
+      eyebrow: 'Nosotros',
       lead: 'Quiénes',
       accent: 'somos',
       blurb: 'La redacción detrás de Music Mundial y nuestra misión editorial.',
@@ -30,6 +32,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     en: {
       key: 'about',
       tone: 'about',
+      eyebrow: 'About',
       lead: 'Who we',
       accent: 'are',
       blurb: 'The newsroom behind Music Mundial and our editorial mission.',
@@ -40,6 +43,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     es: {
       key: 'terms',
       tone: 'terms',
+      eyebrow: 'Legal',
       lead: 'Términos y',
       accent: 'condiciones',
       blurb: 'Las reglas de uso de Music Mundial y sus portales asociados.',
@@ -48,6 +52,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     en: {
       key: 'terms',
       tone: 'terms',
+      eyebrow: 'Legal',
       lead: 'Terms and',
       accent: 'conditions',
       blurb: 'The rules for using Music Mundial and related portals.',
@@ -58,6 +63,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     es: {
       key: 'cookies',
       tone: 'cookies',
+      eyebrow: 'Privacidad',
       lead: 'Cookies y',
       accent: 'preferencias',
       blurb: 'Cómo usamos cookies y tecnologías de medición en el sitio.',
@@ -66,6 +72,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     en: {
       key: 'cookies',
       tone: 'cookies',
+      eyebrow: 'Privacy',
       lead: 'Cookies and',
       accent: 'preferences',
       blurb: 'How we use cookies and measurement technologies on the site.',
@@ -76,6 +83,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     es: {
       key: 'privacy',
       tone: 'privacy',
+      eyebrow: 'Privacidad',
       lead: 'Política de',
       accent: 'privacidad',
       blurb: 'Cómo tratamos tus datos y qué derechos tienes como usuario.',
@@ -84,6 +92,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     en: {
       key: 'privacy',
       tone: 'privacy',
+      eyebrow: 'Privacy',
       lead: 'Privacy',
       accent: 'policy',
       blurb: 'How we handle your data and what rights you have as a user.',
@@ -94,6 +103,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     es: {
       key: 'dmca',
       tone: 'dmca',
+      eyebrow: 'Copyright',
       lead: 'Aviso',
       accent: 'DMCA',
       blurb: 'Canal para reportar contenidos protegidos por derechos de autor.',
@@ -102,6 +112,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     en: {
       key: 'dmca',
       tone: 'dmca',
+      eyebrow: 'Copyright',
       lead: 'DMCA',
       accent: 'notice',
       blurb: 'Channel to report copyright-protected content on the site.',
@@ -112,6 +123,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     es: {
       key: 'contact',
       tone: 'contact',
+      eyebrow: 'Contacto',
       lead: 'Hablemos',
       accent: 'contigo',
       blurb: 'Soporte, dudas y PR. Completa el formulario y te respondemos.',
@@ -120,6 +132,7 @@ const HEROES: Record<string, { es: PageHero; en: PageHero }> = {
     en: {
       key: 'contact',
       tone: 'contact',
+      eyebrow: 'Contact',
       lead: 'Let’s',
       accent: 'talk',
       blurb: 'Support, questions and PR. Fill the form and we’ll reply.',
@@ -227,7 +240,7 @@ onMounted(load)
       <div class="static-hero-bg" aria-hidden="true">
         <span class="glow"></span>
         <div class="equalizer">
-          <i v-for="n in 18" :key="n" :style="{ '--h': `${18 + ((n * 17) % 62)}%`, '--d': `${(n % 6) * 0.12}s` }"></i>
+          <i v-for="n in 24" :key="n" :style="{ '--h': `${42 + ((n * 19) % 58)}%`, '--d': `${(n % 7) * 0.11}s` }"></i>
         </div>
       </div>
       <div class="container">
@@ -238,7 +251,7 @@ onMounted(load)
         </nav>
         <div class="cats-head kpop-head">
           <div>
-            <div class="cats-eyebrow">{{ t(locale, 'explore') }}</div>
+            <div class="cats-eyebrow">{{ hero.eyebrow }}</div>
             <h1>{{ hero.lead }} <span>{{ hero.accent }}</span></h1>
             <p>{{ hero.blurb }}</p>
           </div>

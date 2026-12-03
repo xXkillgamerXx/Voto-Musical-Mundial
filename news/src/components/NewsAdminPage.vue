@@ -10,6 +10,7 @@ import NewsAdminTags from './NewsAdminTags.vue'
 import NewsAdminUsers from './NewsAdminUsers.vue'
 import NewsAdminApiKeys from './NewsAdminApiKeys.vue'
 import NewsAdminCharts from './NewsAdminCharts.vue'
+import NewsAdminMedia from './NewsAdminMedia.vue'
 import NewsAdminPostForm from './NewsAdminPostForm.vue'
 import NewsAdminPostComments from './NewsAdminPostComments.vue'
 import NewsAdminPosts from './NewsAdminPosts.vue'
@@ -77,7 +78,7 @@ type Overview = {
 }
 
 const props = defineProps<{
-  section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'post-form' | 'post-comments'
+  section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'media' | 'post-form' | 'post-comments'
   postId?: string
   newsLocale?: 'es' | 'en'
 }>()
@@ -188,6 +189,7 @@ const pageTitle = computed(() => {
   if (section.value === 'users') return 'Usuarios'
   if (section.value === 'api-keys') return 'API keys'
   if (section.value === 'charts') return 'Charts'
+  if (section.value === 'media') return 'Multimedia'
   return 'Dashboard'
 })
 const pageLead = computed(() => {
@@ -221,6 +223,9 @@ const pageLead = computed(() => {
   }
   if (section.value === 'charts') {
     return 'Tiempo de actualización de cada tablero Charts (bot automático cada 30 min).'
+  }
+  if (section.value === 'media') {
+    return 'Media de las notas (WordPress) y subidas del admin: busca, copia URL o borra.'
   }
   return 'Resumen de musicmundial_es y musicmundial_en'
 })
@@ -459,6 +464,10 @@ onUnmounted(() => {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l8-8h7v7l-8 8a2 2 0 0 1-2.8 0L4 14.8A2 2 0 0 1 4 12zm11.5-4.5a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4z" /></svg>
             Etiquetas
           </a>
+          <a :class="{ on: section === 'media' }" href="/es/admin/multimedia" @click="closeNav">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 14l2.5-3 2 2.5L16 10l4 5H4zM8.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z" /></svg>
+            Multimedia
+          </a>
           <a :class="{ on: section === 'authors' }" href="/es/admin/autores" @click="closeNav">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm-7 8a7 7 0 0 1 14 0" /></svg>
             Autores
@@ -584,6 +593,7 @@ onUnmounted(() => {
         <NewsAdminCategories v-else-if="section === 'categories'" />
         <NewsAdminAuthors v-else-if="section === 'authors'" />
         <NewsAdminTags v-else-if="section === 'tags'" />
+        <NewsAdminMedia v-else-if="section === 'media'" />
         <NewsAdminForum v-else-if="section === 'forum'" :create-tick="forumCreateTick" />
         <NewsAdminPages v-else-if="section === 'pages'" />
         <NewsAdminReports v-else-if="section === 'reports'" />

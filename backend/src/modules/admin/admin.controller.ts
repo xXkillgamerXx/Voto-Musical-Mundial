@@ -3,8 +3,9 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { PollStatus, Prisma, RoundType, UserRole } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync } from 'fs';
+import { readdir, stat, unlink } from 'fs/promises';
 import { diskStorage } from 'multer';
-import { extname, join } from 'path';
+import { basename, extname, join, resolve, sep } from 'path';
 import { normalizeSlug, pollLookupWhere } from '../../common/poll-lookup';
 import { serialize } from '../../common/serialize';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -53,6 +54,27 @@ const uploadTypeFor = (value: unknown) => {
   }
 
   return type;
+};
+const newsMediaTypes = ['news-cover', 'news-file', 'news-image'] as const;
+const mediaKindFor = (filename: string, mimetypeHint = '') => {
+  const name = String(filename || '').toLowerCase();
+  const hint = String(mimetypeHint || '').toLowerCase();
+  if (hint.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(name)) return 'video';
+  if (hint.startsWith('image/') || /\.(jpe?g|png|webp|gif|avif|svg)$/i.test(name)) return 'image';
+  return 'file';
+};
+const safeAdminUploadAbsolute = (type: string, filename: string) => {
+  const safeType = uploadTypeFor(type);
+  const safeName = basename(String(filename || ''));
+  if (!safeName || safeName === '.' || safeName === '..') {
+    throw new BadRequestException('Nombre de archivo invalido.');
+  }
+  const absolute = resolve(join(adminUploadsPath, safeType, safeName));
+  const root = resolve(adminUploadsPath) + sep;
+  if (!absolute.startsWith(root)) {
+    throw new BadRequestException('Ruta de archivo invalida.');
+  }
+  return { type: safeType, filename: safeName, absolute };
 };
 
 @Controller('admin')
@@ -223,6 +245,101 @@ export class AdminController {
     if (nextRound.type === RoundType.versus) {
       await this.fillVersusByes(tx, pollId, nextRound.id);
     }
+  }
+
+  @Get('uploads')
+  async listUploads(
+    @Query('type') typeValue?: string,
+    @Query('q') qValue?: string,
+    @Query('kind') kindValue?: string,
+    @Query('page') pageValue?: string,
+    @Query('limit') limitValue?: string,
+  ) {
+    const { publicAdminUploadPath } = await import('../../common/optimize-upload');
+    const requestedType = String(typeValue || '').trim();
+    const types = requestedType
+      ? [uploadTypeFor(requestedType)]
+      : [...newsMediaTypes];
+    const query = String(qValue || '').trim().toLowerCase();
+    const kindFilter = String(kindValue || '').trim().toLowerCase();
+    const page = Math.max(1, Number(pageValue || 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(limitValue || 36) || 36));
+
+    const items: Array<{
+      type: string;
+      filename: string;
+      url: string;
+      kind: string;
+      size: number;
+      modifiedAt: string | null;
+    }> = [];
+
+    for (const type of types) {
+      const folder = join(adminUploadsPath, type);
+      if (!existsSync(folder)) continue;
+      let names: string[] = [];
+      try {
+        names = await readdir(folder);
+      } catch {
+        continue;
+      }
+      for (const filename of names) {
+        if (!filename || filename.startsWith('.')) continue;
+        if (query && !filename.toLowerCase().includes(query)) continue;
+        const absolute = join(folder, filename);
+        let size = 0;
+        let modifiedAt: string | null = null;
+        try {
+          const info = await stat(absolute);
+          if (!info.isFile()) continue;
+          size = Number(info.size || 0);
+          modifiedAt = info.mtime ? info.mtime.toISOString() : null;
+        } catch {
+          continue;
+        }
+        const kind = mediaKindFor(filename);
+        if (kindFilter && kindFilter !== 'all' && kind !== kindFilter) continue;
+        items.push({
+          type,
+          filename,
+          url: publicAdminUploadPath(type, filename),
+          kind,
+          size,
+          modifiedAt,
+        });
+      }
+    }
+
+    items.sort((a, b) => {
+      const am = a.modifiedAt || '';
+      const bm = b.modifiedAt || '';
+      if (am === bm) return a.filename.localeCompare(b.filename);
+      return bm.localeCompare(am);
+    });
+
+    const total = items.length;
+    const start = (page - 1) * limit;
+    return serialize({
+      items: items.slice(start, start + limit),
+      total,
+      page,
+      limit,
+      types,
+    });
+  }
+
+  @Delete('uploads/:type/:filename')
+  async deleteUpload(@Param('type') typeValue: string, @Param('filename') filenameValue: string) {
+    const { type, filename, absolute } = safeAdminUploadAbsolute(typeValue, filenameValue);
+    if (!existsSync(absolute)) {
+      throw new NotFoundException('Archivo no encontrado.');
+    }
+    try {
+      await unlink(absolute);
+    } catch {
+      throw new BadRequestException('No se pudo borrar el archivo.');
+    }
+    return serialize({ ok: true, type, filename });
   }
 
   @Post('uploads/:type')

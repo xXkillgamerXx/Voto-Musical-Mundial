@@ -1281,6 +1281,154 @@ export class NewsService {
     });
   }
 
+  /**
+   * Biblioteca multimedia de WordPress (attachments) por idioma.
+   * Por defecto solo muestra media ligado a notas (post_parent > 0).
+   */
+  async adminListMedia(input: {
+    locale?: string;
+    q?: string;
+    kind?: string;
+    used?: string | boolean;
+    page?: number;
+    limit?: number;
+  }) {
+    const locale = this.mysql.locale(input.locale);
+    const query = String(input.q || '').trim();
+    const kind = String(input.kind || '').trim().toLowerCase();
+    const usedRaw = input.used;
+    const usedOnly =
+      usedRaw === false || usedRaw === '0' || usedRaw === 'false' || usedRaw === 'all'
+        ? false
+        : true;
+    const page = Math.max(1, Number(input.page || 1) || 1);
+    const limit = Math.min(100, Math.max(1, Number(input.limit || 36) || 36));
+    const offset = (page - 1) * limit;
+
+    const where = [`a.post_type = 'attachment'`];
+    const params: unknown[] = [];
+    if (kind === 'image') {
+      where.push(`a.post_mime_type LIKE 'image/%'`);
+    } else if (kind === 'video') {
+      where.push(`a.post_mime_type LIKE 'video/%'`);
+    } else if (kind === 'file') {
+      where.push(`a.post_mime_type NOT LIKE 'image/%' AND a.post_mime_type NOT LIKE 'video/%'`);
+    }
+    if (usedOnly) {
+      where.push(`a.post_parent > 0`);
+    }
+    if (query) {
+      const like = `%${query}%`;
+      where.push(
+        `(a.post_title LIKE ? OR a.post_name LIKE ? OR a.guid LIKE ? OR EXISTS (
+           SELECT 1 FROM wpgn_posts p
+           WHERE p.ID = a.post_parent AND p.post_type = 'post' AND (p.post_title LIKE ? OR p.post_name LIKE ?)
+         ))`,
+      );
+      params.push(like, like, like, like, like);
+    }
+
+    const whereSql = where.join(' AND ');
+    const countRows = await this.mysql.query<{ total: number | string }>(
+      locale,
+      `SELECT COUNT(*) AS total FROM wpgn_posts a WHERE ${whereSql}`,
+      params,
+    );
+    const total = Number(countRows[0]?.total || 0);
+    const rows = total
+      ? await this.mysql.query<{
+          ID: number;
+          post_title: string;
+          post_name: string;
+          post_mime_type: string;
+          guid: string;
+          post_date: Date | string;
+          post_parent: number;
+        }>(
+          locale,
+          `SELECT a.ID, a.post_title, a.post_name, a.post_mime_type, a.guid, a.post_date, a.post_parent
+           FROM wpgn_posts a
+           WHERE ${whereSql}
+           ORDER BY a.post_date DESC, a.ID DESC
+           LIMIT ? OFFSET ?`,
+          [...params, limit, offset],
+        )
+      : [];
+
+    const parentIds = [
+      ...new Set(rows.map((row) => Number(row.post_parent || 0)).filter((id) => Number.isFinite(id) && id > 0)),
+    ];
+    const parents = new Map<
+      number,
+      { ID: number; post_title: string; post_name: string; post_status: string }
+    >();
+    if (parentIds.length) {
+      const parentRows = await this.mysql.query<{
+        ID: number;
+        post_title: string;
+        post_name: string;
+        post_status: string;
+      }>(
+        locale,
+        `SELECT ID, post_title, post_name, post_status
+         FROM wpgn_posts
+         WHERE post_type = 'post' AND ID IN (${parentIds.map(() => '?').join(',')})`,
+        parentIds,
+      );
+      for (const parent of parentRows) parents.set(Number(parent.ID), parent);
+    }
+
+    const items = rows.map((row) => {
+      const mime = String(row.post_mime_type || '');
+      const kindValue = mime.startsWith('video/') ? 'video' : mime.startsWith('image/') ? 'image' : 'file';
+      const parent = parents.get(Number(row.post_parent || 0));
+      const url = String(row.guid || '').trim();
+      const filename = (() => {
+        try {
+          const pathPart = url.includes('://') ? new URL(url).pathname : url;
+          const base = pathPart.split('/').filter(Boolean).pop() || '';
+          return decodeURIComponent(base) || String(row.post_name || row.ID);
+        } catch {
+          return String(row.post_name || row.ID);
+        }
+      })();
+      return {
+        source: 'wp',
+        id: String(row.ID),
+        locale,
+        type: 'wp-attachment',
+        filename,
+        title: String(row.post_title || filename),
+        url,
+        kind: kindValue,
+        mimeType: mime,
+        size: 0,
+        modifiedAt: row.post_date ? new Date(row.post_date).toISOString() : null,
+        usedIn: parent
+          ? {
+              id: String(parent.ID),
+              title: String(parent.post_title || parent.post_name || parent.ID),
+              slug: String(parent.post_name || ''),
+              status: String(parent.post_status || ''),
+              href: parent.post_name ? publicHref(locale, parent.post_name) : '',
+              editHref: `/es/admin/noticias/${locale === 'en' ? 'en/' : ''}${parent.ID}`,
+            }
+          : null,
+        canDelete: false,
+      };
+    });
+
+    return serialize({
+      source: 'wp',
+      locale,
+      usedOnly,
+      page,
+      limit,
+      total,
+      items,
+    });
+  }
+
   /** ¿Existe una nota oculta con este slug? Sirve para responder 410 en la URL pública. */
   async isHiddenSlug(slug: string, localeValue?: string) {
     const locale = this.mysql.locale(localeValue);

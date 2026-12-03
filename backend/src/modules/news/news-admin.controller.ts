@@ -246,6 +246,27 @@ export class NewsAdminController {
     return this.news.adminBulkVisibility(body || {}, user);
   }
 
+  @Get('media')
+  listMedia(
+    @CurrentUser() user: NewsActor,
+    @Query('locale') locale?: string,
+    @Query('q') q?: string,
+    @Query('kind') kind?: string,
+    @Query('used') used?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminListMedia({
+      locale,
+      q,
+      kind,
+      used,
+      page: Number(page || 1),
+      limit: Number(limit || 36),
+    });
+  }
+
   @Post('posts/:id/comments/hide-all')
   hideAllPostComments(
     @CurrentUser() user: NewsActor,

@@ -2423,7 +2423,7 @@ footer[id] {
 }
 
 .footer {
-  margin-top: 80px;
+  margin-top: 0;
   background: transparent;
   border-top: 1px solid var(--line);
   padding: 42px 0 28px;
@@ -2512,11 +2512,35 @@ footer[id] {
   margin: 1.4em 0 0.55em;
 }
 
+.category-hero.dark-section.static-hero,
 .static-hero {
   position: relative;
   overflow: hidden;
-  margin-top: 0;
-  padding: 28px 0 36px;
+  margin: 0 0 28px;
+  padding: 32px 0 78px;
+  border-radius: 0;
+}
+
+.static-hero .crumbs {
+  margin-bottom: 22px;
+}
+
+.static-hero .cats-head {
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.static-hero .cats-head .cats-eyebrow {
+  margin: 0 0 14px;
+}
+
+.static-hero .cats-head h1 {
+  margin: 0 0 14px;
+}
+
+.static-hero .cats-head p {
+  margin: 0;
+  max-width: 36rem;
 }
 
 .static-hero-bg {
@@ -2538,21 +2562,24 @@ footer[id] {
 
 .static-hero .equalizer {
   position: absolute;
-  left: 4%;
-  right: 4%;
+  left: 3%;
+  right: 3%;
   bottom: 0;
   display: flex;
   align-items: flex-end;
   gap: 5px;
-  height: 54px;
-  opacity: 0.35;
+  height: 64px;
+  opacity: 0.42;
+  pointer-events: none;
 }
 
 .static-hero .equalizer i {
   flex: 1;
-  height: var(--h, 40%);
+  height: var(--h, 55%);
+  min-height: 18px;
   border-radius: 999px 999px 0 0;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.05));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.08));
+  transform-origin: center bottom;
   animation: static-eq 1.8s ease-in-out infinite;
   animation-delay: var(--d, 0s);
 }
@@ -2799,8 +2826,7 @@ footer[id] {
     display: grid;
   }
 
-  .actions .lang-switch,
-  .actions .auth-links {
+  .actions .lang-switch {
     display: none;
   }
 
@@ -2816,8 +2842,67 @@ footer[id] {
     margin-left: auto;
   }
 
-  .actions .auth-avatar {
+  .actions .auth-links {
+    display: flex;
+    align-items: center;
+  }
+
+  .actions .auth-links .auth-login,
+  .actions .auth-links .auth-register {
+    display: none;
+  }
+
+  .actions .auth-links .auth-guest-chip {
+    display: inline-flex;
+    min-height: 34px;
+    padding: 0;
+    gap: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .actions .auth-links .auth-guest-avatar {
+    width: 34px;
+    height: 34px;
+  }
+
+  .actions .auth-links .auth-guest-copy {
+    display: none;
+  }
+
+  .actions .auth-avatar,
+  .actions .account-slot {
     display: grid;
+  }
+
+  .actions .account-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(8, 12, 28, 0.48);
+    backdrop-filter: blur(4px);
+  }
+
+  .actions .account-pop {
+    position: fixed;
+    left: 16px;
+    right: 16px;
+    bottom: 18px;
+    top: auto;
+    width: auto;
+    z-index: 56;
+    padding: 16px;
+    border-radius: 22px;
+    box-shadow: 0 24px 60px rgba(8, 12, 28, 0.35);
+  }
+
+  .actions .account-pop a,
+  .actions .account-pop button {
+    min-height: 44px;
+    padding: 12px 12px;
+    font-size: 15px;
   }
 
   .nav-toolbar-row {
@@ -5126,8 +5211,8 @@ html[data-theme="dark"] .news-home-ad-local {
   margin: 18px 0 16px;
   overflow: hidden;
   border-radius: 22px;
-  background: #0a0b10;
-  aspect-ratio: 16 / 9;
+  background: transparent;
+  line-height: 0;
 }
 
 .article-cover + .article-meta-row {
@@ -5274,6 +5359,33 @@ html[data-theme="dark"] .news-home-ad-local {
   filter: brightness(1.06);
 }
 
+.google-favorites-wrap {
+  margin-top: 12px;
+  min-height: 40px;
+}
+
+.google-favorites-wrap [google-add-preferred-source-btn] {
+  display: inline-flex;
+  max-width: 100%;
+}
+
+.google-favorites-fallback {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: #1a73e8;
+  color: #fff;
+  font: 800 12px/1 Manrope, sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.google-favorites-fallback:hover {
+  filter: brightness(1.06);
+}
+
 html[data-theme="dark"] .google-news-cta {
   background: color-mix(in srgb, #fff 6%, var(--card));
 }
@@ -5282,7 +5394,14 @@ html[data-theme="dark"] .google-news-cta-icon {
   background: #fff;
 }
 
-.article-cover img,
+.article-cover img {
+  display: block;
+  width: 100%;
+  height: auto;
+  object-fit: unset;
+  object-position: center;
+}
+
 .article-body img {
   display: block;
   width: 100%;

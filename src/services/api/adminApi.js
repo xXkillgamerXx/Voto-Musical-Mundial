@@ -71,6 +71,31 @@ export const uploadAdminImage = (type, file) => {
   })
 }
 
+export const listAdminUploads = ({
+  type = '',
+  q = '',
+  kind = '',
+  page = 1,
+  limit = 36,
+} = {}) => {
+  const params = new URLSearchParams({
+    page: String(page || 1),
+    limit: String(limit || 36),
+  })
+  const typeFilter = String(type || '').trim()
+  const query = String(q || '').trim()
+  const kindFilter = String(kind || '').trim()
+  if (typeFilter) params.set('type', typeFilter)
+  if (query) params.set('q', query)
+  if (kindFilter) params.set('kind', kindFilter)
+  return adminRequest(`/uploads?${params.toString()}`)
+}
+
+export const deleteAdminUpload = (type, filename) =>
+  adminRequest(`/uploads/${encodeURIComponent(type)}/${encodeURIComponent(filename)}`, {
+    method: 'DELETE',
+  })
+
 export const getAdminArtists = (limit = 250) => adminRequest(`/artists?limit=${limit}`)
 export const createAdminArtist = (body) => adminRequest('/artists', { method: 'POST', body })
 export const updateAdminArtist = (id, body) => adminRequest(`/artists/${encodeURIComponent(id)}`, { method: 'PATCH', body })
@@ -312,6 +337,29 @@ export const bulkAdminNewsPostsVisibility = ({ locale = 'es', from, to, action =
     method: 'POST',
     body: { locale, from, to, action, dryRun, ...(Array.isArray(ids) && ids.length ? { ids } : {}) },
   })
+
+/** Media de WordPress (attachments) usado en notas, por idioma. */
+export const listAdminNewsMedia = ({
+  locale = 'es',
+  q = '',
+  kind = '',
+  used = '1',
+  page = 1,
+  limit = 36,
+} = {}) => {
+  const params = new URLSearchParams({
+    locale: String(locale || 'es'),
+    page: String(page || 1),
+    limit: String(limit || 36),
+    used: String(used ?? '1'),
+  })
+  const query = String(q || '').trim()
+  const kindFilter = String(kind || '').trim()
+  if (query) params.set('q', query)
+  if (kindFilter) params.set('kind', kindFilter)
+  return adminRequest(`/news/media?${params.toString()}`)
+}
+
 export const getAdminNewsAuthors = (locale = 'es', q = '') => {
   const params = new URLSearchParams({ locale })
   if (q) params.set('q', q)

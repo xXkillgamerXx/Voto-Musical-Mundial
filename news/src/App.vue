@@ -751,6 +751,7 @@ function toggleAccount() {
   accountOpen.value = !accountOpen.value
   noticesOpen.value = false
   searchOpen.value = false
+  if (accountOpen.value) menuOpen.value = false
 }
 
 function handleLogout() {
@@ -877,8 +878,8 @@ onUnmounted(() => {
         <a :href="siteLocale === 'es' ? '/vote/?lang=es' : '/vote/?lang=en'" @click="closeMenu">{{ txt('navVote') }}</a>
         <a v-if="FORUM_ENABLED" :class="{ active: newsPage.name === 'forum' }" :href="loc('/forum')" @click="closeMenu">{{ txt('navForum') }}</a>
         <template v-if="!isSignedIn">
-          <button class="nav-auth" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
-          <button class="nav-auth nav-auth-solid" type="button" @click="openAuth('register')">{{ txt('navRegister') }}</button>
+          <button class="nav-auth nav-auth-solid" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
+          <button class="nav-auth" type="button" @click="openAuth('register')">{{ txt('navRegister') }}</button>
         </template>
         <template v-else>
           <a class="nav-auth" :href="profileHref()" @click="closeMenu">{{ txt('navProfile') }}</a>
@@ -1011,12 +1012,29 @@ onUnmounted(() => {
           </div>
         </div>
         <div v-if="!isSignedIn" class="auth-links">
+          <button
+            class="auth-guest-chip"
+            type="button"
+            :aria-label="txt('navLogin')"
+            @click="openAuth('login')"
+          >
+            <span class="auth-guest-avatar" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <circle cx="12" cy="9" r="3.4" />
+                <path d="M5.2 19.2c1.4-3.2 3.7-4.8 6.8-4.8s5.4 1.6 6.8 4.8" />
+              </svg>
+            </span>
+            <span class="auth-guest-copy">
+              <strong>{{ txt('navLogin') }}</strong>
+              <small>{{ txt('navRegister') }}</small>
+            </span>
+          </button>
           <button class="auth-login" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
           <button class="auth-register" type="button" @click="openAuth('register')">{{ txt('navRegister') }}</button>
         </div>
         <div v-if="isSignedIn" class="icon-pop account-slot">
           <button
-            class="avatar"
+            class="avatar account-chip"
             type="button"
             :aria-label="userLabel"
             :aria-expanded="accountOpen"
@@ -1031,15 +1049,35 @@ onUnmounted(() => {
             />
             <span v-else>{{ userInitial }}</span>
           </button>
-          <div v-if="accountOpen" class="pop-panel account-pop">
-            <p class="account-name">{{ userLabel }}</p>
-            <a
-              class="account-points-link"
-              :href="voteHref(siteLocale === 'en' ? '/vote/missions' : '/vote/misiones', siteLocale)"
-              @click="accountOpen = false"
-            >
-              ◆ {{ Number(authUser?.points || 0).toLocaleString() }} pts · {{ siteLocale === 'en' ? 'Missions' : 'Misiones' }}
-            </a>
+          <div
+            v-if="accountOpen"
+            class="account-scrim"
+            aria-hidden="true"
+            @click="accountOpen = false"
+          ></div>
+          <div v-if="accountOpen" class="pop-panel account-pop" role="dialog" aria-modal="true" :aria-label="userLabel">
+            <div class="account-pop-head">
+              <span class="account-pop-avatar" aria-hidden="true">
+                <img
+                  v-if="avatarSrc && !avatarFailed"
+                  :src="avatarSrc"
+                  alt=""
+                  referrerpolicy="no-referrer"
+                  @error="avatarFailed = true"
+                />
+                <span v-else>{{ userInitial }}</span>
+              </span>
+              <div>
+                <p class="account-name">{{ userLabel }}</p>
+                <a
+                  class="account-points-link"
+                  :href="voteHref(siteLocale === 'en' ? '/vote/missions' : '/vote/misiones', siteLocale)"
+                  @click="accountOpen = false"
+                >
+                  ◆ {{ Number(currentUser?.points || 0).toLocaleString() }} pts · {{ siteLocale === 'en' ? 'Missions' : 'Misiones' }}
+                </a>
+              </div>
+            </div>
             <a :href="profileHref()" @click="accountOpen = false">{{ txt('navProfile') }}</a>
             <a :href="profileEditHref()" @click="accountOpen = false">{{ txt('navSettings') }}</a>
             <a v-if="isNewsStaff" :href="adminHref()" @click="accountOpen = false">{{ txt('navAdmin') }}</a>

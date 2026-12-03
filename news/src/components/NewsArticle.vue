@@ -13,6 +13,7 @@ import { readMemoryCache, useDelayedLoading, writeMemoryCache } from '../lib/sma
 import { handoffWhenImageReady, markNewsSpaReady } from '../lib/ssrHandoff'
 import NewsComments from './NewsComments.vue'
 import NewsAuthorHover from './NewsAuthorHover.vue'
+import GoogleFavoritesButton from './GoogleFavoritesButton.vue'
 
 const props = defineProps<{ slug: string; locale?: string }>()
 const post = ref<(NewsCard & { content?: string; related?: NewsCard[] }) | null>(null)
@@ -285,7 +286,7 @@ watch(bodyHtml, async () => {
             <span v-if="copiedShare" class="article-share-inline-copied" role="status">{{ t(loc, 'shareCopied') }}</span>
           </div>
         </div>
-        <aside v-if="loc === 'en'" class="google-news-cta">
+        <aside class="google-news-cta">
           <div class="google-news-cta-icon" aria-hidden="true">
             <svg viewBox="0 0 48 48" role="img">
               <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l5.7-5.7C34.2 6.1 29.4 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.7-.4-3.9z"/>
@@ -301,14 +302,7 @@ watch(bodyHtml, async () => {
               {{ t(loc, 'googleNewsAfter') }}
             </p>
             <p class="google-news-cta-lead">{{ t(loc, 'googleNewsLead') }}</p>
-            <a
-              class="google-news-cta-btn"
-              href="https://news.google.com/publications/CAAqLAgKIiZDQklTRmdnTWFoSUtFRzExYzJsamJYVnVaR2xoYkM1amIyMG9BQVAB?hl=en-US&gl=US&ceid=US:en"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {{ t(loc, 'googleNewsCta') }}
-            </a>
+            <GoogleFavoritesButton :locale="loc" />
           </div>
         </aside>
         <div class="article-body" v-html="bodyHtml"></div>
