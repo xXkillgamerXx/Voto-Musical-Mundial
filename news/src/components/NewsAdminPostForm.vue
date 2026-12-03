@@ -263,6 +263,46 @@ const localeLabel = computed(() => (form.value.locale === 'en' ? 'English' : 'Es
 const visibleCategories = computed(() =>
   categories.value.filter((cat) => !['uncategorized', 'sin-categoria', 'sin-categoría'].includes(cat.slug)),
 )
+const categoryPickerOpen = ref(false)
+const categoryQuery = ref('')
+const categoryDraftIds = ref<string[]>([])
+const selectedCategories = computed(() => {
+  const ids = new Set(form.value.categoryIds.map(String))
+  return visibleCategories.value.filter((cat) => ids.has(String(cat.id)))
+})
+const filteredPickerCategories = computed(() => {
+  const term = categoryQuery.value.trim().toLowerCase()
+  if (!term) return visibleCategories.value
+  return visibleCategories.value.filter((cat) =>
+    `${cat.name} ${cat.slug || ''}`.toLowerCase().includes(term),
+  )
+})
+const openCategoryPicker = () => {
+  if (lookupsLoading.value || !visibleCategories.value.length) return
+  categoryQuery.value = ''
+  categoryDraftIds.value = [...form.value.categoryIds.map(String)]
+  categoryPickerOpen.value = true
+}
+const closeCategoryPicker = () => {
+  categoryPickerOpen.value = false
+}
+const isCategoryDrafted = (id: string | number) =>
+  categoryDraftIds.value.map(String).includes(String(id))
+const toggleCategoryDraft = (id: string | number) => {
+  const key = String(id)
+  const next = new Set(categoryDraftIds.value.map(String))
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  categoryDraftIds.value = Array.from(next)
+}
+const applyCategoryPicker = () => {
+  form.value.categoryIds = [...categoryDraftIds.value.map(String)]
+  categoryPickerOpen.value = false
+}
+const removeCategory = (id: string) => {
+  const key = String(id)
+  form.value.categoryIds = form.value.categoryIds.map(String).filter((item) => item !== key)
+}
 
 const toAccount = (user: Record<string, any>): Account => ({
   id: String(user.id),
@@ -972,18 +1012,36 @@ onUnmounted(() => {
         </article>
 
         <article class="na-card">
-          <span class="kicker">Categorías · {{ localeLabel }}</span>
-          <p v-if="lookupsLoading && !visibleCategories.length" class="na-help">Cargando categorías…</p>
+          <span class="kicker">Secciones · {{ localeLabel }}</span>
+          <p v-if="lookupsLoading && !visibleCategories.length" class="na-help">Cargando secciones…</p>
           <p v-else-if="!visibleCategories.length" class="na-help">
-            No hay categorías en {{ localeLabel }} ({{ form.locale === 'en' ? 'musicmundial_en' : 'musicmundial_es' }}).
+            No hay secciones en {{ localeLabel }} ({{ form.locale === 'en' ? 'musicmundial_en' : 'musicmundial_es' }}).
             Créalas en Categorías del menú.
           </p>
-          <div v-else class="na-checks">
-            <label v-for="cat in visibleCategories" :key="cat.id" class="na-check">
-              <input v-model="form.categoryIds" type="checkbox" :value="String(cat.id)" />
-              {{ cat.name }}
-            </label>
-          </div>
+          <template v-else>
+            <p class="na-help">Solo se muestran las secciones de esta nota. Abre el selector para añadir o quitar.</p>
+            <div v-if="selectedCategories.length" class="na-cat-selected">
+              <button
+                v-for="cat in selectedCategories"
+                :key="cat.id"
+                type="button"
+                class="na-tag na-cat-chip"
+                :title="`Quitar ${cat.name}`"
+                @click="removeCategory(cat.id)"
+              >
+                {{ cat.name }} ×
+              </button>
+            </div>
+            <p v-else class="na-help">Todavía no hay secciones en esta nota.</p>
+            <button
+              type="button"
+              class="na-btn na-cat-open"
+              :disabled="lookupsLoading"
+              @click="openCategoryPicker"
+            >
+              Agregar secciones
+            </button>
+          </template>
         </article>
 
         <article class="na-card">
@@ -1200,6 +1258,51 @@ onUnmounted(() => {
                 </span>
               </div>
             </div>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div
+      v-if="categoryPickerOpen"
+      class="na-modal"
+      @click.self="closeCategoryPicker"
+      @keydown.esc="closeCategoryPicker"
+    >
+      <div class="na-modal-card na-category-picker" role="dialog" aria-modal="true" aria-labelledby="na-cat-pick-title">
+        <div class="na-modal-head">
+          <h2 id="na-cat-pick-title">Elegir secciones</h2>
+          <button type="button" class="na-modal-close" aria-label="Cerrar" @click="closeCategoryPicker">×</button>
+        </div>
+        <p class="na-help">Marca solo las secciones que necesita esta nota. El resto no aparece en el panel.</p>
+        <input
+          v-model="categoryQuery"
+          class="na-author-search"
+          type="search"
+          placeholder="Buscar sección…"
+        />
+        <p v-if="!filteredPickerCategories.length" class="na-help">No hay secciones que coincidan.</p>
+        <div v-else class="na-cat-picker-list">
+          <label
+            v-for="cat in filteredPickerCategories"
+            :key="cat.id"
+            class="na-check na-cat-picker-item"
+            :class="{ on: isCategoryDrafted(cat.id) }"
+          >
+            <input
+              type="checkbox"
+              :checked="isCategoryDrafted(cat.id)"
+              @change="toggleCategoryDraft(cat.id)"
+            />
+            <span>
+              <b>{{ cat.name }}</b>
+              <small>{{ cat.slug }}</small>
+            </span>
+          </label>
+        </div>
+        <div class="na-form-actions na-cat-picker-actions">
+          <button type="button" class="na-btn" @click="closeCategoryPicker">Cancelar</button>
+          <button type="button" class="na-btn solid" @click="applyCategoryPicker">
+            Usar {{ categoryDraftIds.length }} sección{{ categoryDraftIds.length === 1 ? '' : 'es' }}
           </button>
         </div>
       </div>
