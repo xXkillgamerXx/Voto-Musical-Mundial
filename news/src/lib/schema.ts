@@ -249,7 +249,7 @@ export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
         '@type': 'WebPage',
         '@id': pageId,
         url,
-        name: `${input.title} — ${SITE_NAME}`,
+        name: input.title,
         datePublished: input.published || undefined,
         dateModified: input.modified || input.published || undefined,
         isPartOf: { '@id': websiteId(input.locale) },

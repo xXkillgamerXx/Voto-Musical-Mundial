@@ -173,8 +173,11 @@ export const applyNewsSeo = (input: NewsSeoInput) => {
       .replace(/\s*[—\-|:]\s*Music Mundial\s*$/i, '')
       .replace(/\s+Music Mundial\s*$/i, '')
       .trim() || title
-  // Browser tab keeps brand; share cards use article title only (description already carries the dek).
-  const tabTitle = input.exactTitle || cleanTitle.includes('Music Mundial') ? cleanTitle : `${cleanTitle} — ${SITE_NAME}`
+  // Articles: same clean title as the server HTML (tab, og/twitter, Analytics, JSON-LD). Other pages keep the brand suffix.
+  const tabTitle =
+    type === 'article' || input.exactTitle || cleanTitle.includes('Music Mundial')
+      ? cleanTitle
+      : `${cleanTitle} — ${SITE_NAME}`
   const shareOverride = cleanText(input.shareTitle || '')
   const shareTitle = shareOverride || (type === 'article' ? cleanTitle : tabTitle)
   document.title = tabTitle
