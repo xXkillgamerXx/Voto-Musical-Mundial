@@ -2919,7 +2919,11 @@ export class NewsService {
         skipCount: true,
         light: true,
       });
-      const items = feed.items.filter((item) => item.slug !== ctx.postName).slice(0, opts.count);
+      let items: RelatedShortcodeItem[] = feed.items
+        .filter((item) => item.slug !== ctx.postName)
+        .slice(0, opts.count);
+      // Unknown/empty section or tag: show the default related notes instead of an empty block.
+      if (!items.length) items = fallback.slice(0, opts.count);
       cache.set(key, items);
       return items;
     };

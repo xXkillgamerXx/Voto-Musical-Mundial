@@ -2,6 +2,7 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import CookieConsentBanner from '../../src/components/CookieConsentBanner.vue'
 import CatsCard from './components/CatsCard.vue'
+import NavIcon from './components/NavIcon.vue'
 import NewsArticle from './components/NewsArticle.vue'
 import { FORUM_BOARDS, forumCover } from './lib/forum'
 import { markNewsSpaReady, startSsrHandoff } from './lib/ssrHandoff'
@@ -61,6 +62,8 @@ const searchQuery = ref('')
 const searchHits = ref<NewsCard[]>([])
 const searchLoading = ref(false)
 const searchInput = ref<HTMLInputElement | null>(null)
+const navSearchInput = ref<HTMLInputElement | null>(null)
+const kpopOpen = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let analyticsTimer: ReturnType<typeof setTimeout> | null = null
 const slide = ref(0)
@@ -655,10 +658,24 @@ function applySearchFromUrl() {
   searchOpen.value = true
 }
 
+const COMPACT_NAV_QUERY = '(max-width: 1280px)'
+const isCompactNav = () => typeof window !== 'undefined' && window.matchMedia?.(COMPACT_NAV_QUERY).matches
+
 function toggleSearch() {
-  searchOpen.value = !searchOpen.value
   noticesOpen.value = false
   accountOpen.value = false
+  // Phone / tablet: the magnifier opens the full menu with the search field focused.
+  if (isCompactNav()) {
+    searchOpen.value = false
+    if (menuOpen.value) {
+      closeMenu()
+      return
+    }
+    menuOpen.value = true
+    nextTick(() => navSearchInput.value?.focus())
+    return
+  }
+  searchOpen.value = !searchOpen.value
   if (searchOpen.value) {
     nextTick(() => searchInput.value?.focus())
   } else {
@@ -680,8 +697,27 @@ watch(searchQuery, (value) => {
 })
 
 function closeMenu() {
+  if (menuOpen.value) {
+    searchQuery.value = ''
+    searchHits.value = []
+  }
   menuOpen.value = false
 }
+
+function onKpopRowClick(event: MouseEvent) {
+  if (!isCompactNav()) {
+    closeMenu()
+    return
+  }
+  // In the mobile menu the KPOP row expands its sub-sections instead of navigating.
+  event.preventDefault()
+  event.stopPropagation()
+  kpopOpen.value = !kpopOpen.value
+}
+
+watch(menuOpen, (open) => {
+  document.documentElement.classList.toggle('nav-locked', open)
+})
 
 type AuthUser = {
   username?: string
@@ -818,8 +854,47 @@ onUnmounted(() => {
         <img class="brand-logo-light" src="/images/logo.webp" alt="Music Mundial" width="809" height="121" decoding="async" />
         <img class="brand-logo-dark" src="/images/logo-dark.webp" alt="Music Mundial" width="809" height="121" decoding="async" />
       </a>
-      <nav id="nav" class="nav" :class="{ open: menuOpen }">
+      <nav id="nav" class="nav" :class="{ open: menuOpen, searching: searchQuery.trim().length >= 2 }">
+        <div class="nav-mobile-head">
+          <a :href="loc('/')" class="brand" @click="closeMenu">
+            <img class="brand-logo-light" src="/images/logo.webp" alt="Music Mundial" width="809" height="121" decoding="async" />
+            <img class="brand-logo-dark" src="/images/logo-dark.webp" alt="Music Mundial" width="809" height="121" decoding="async" />
+          </a>
+          <a v-if="isSignedIn" class="nav-mobile-avatar" :href="profileHref()" :aria-label="userLabel" @click="closeMenu">
+            <img v-if="avatarSrc && !avatarFailed" :src="avatarSrc" alt="" referrerpolicy="no-referrer" @error="avatarFailed = true" />
+            <span v-else>{{ userInitial }}</span>
+          </a>
+          <button class="nav-close" type="button" :aria-label="txt('close')" @click="closeMenu">
+            <NavIcon name="close" />
+          </button>
+        </div>
         <div class="nav-toolbar">
+          <label class="search-box">
+            <NavIcon name="search" />
+            <input
+              ref="navSearchInput"
+              v-model="searchQuery"
+              type="search"
+              enterkeyhint="search"
+              :placeholder="txt('searchPlaceholder')"
+              autocomplete="off"
+            />
+          </label>
+          <p v-if="searchLoading" class="search-status">{{ txt('searching') }}</p>
+          <p v-else-if="searchQuery.trim().length >= 2 && !searchHits.length" class="search-status">{{ txt('searchNone') }}</p>
+          <a
+            v-for="item in searchHits"
+            :key="'nav-' + item.id"
+            class="search-hit"
+            :href="item.href"
+            @click="closeMenu()"
+          >
+            <img :src="coverOf(item, '/images/jungkook-hero.jpg', 'thumb')" :alt="item.title" loading="lazy" decoding="async" @error="coverErrorFallback" />
+            <div>
+              <small>{{ item.category }}</small>
+              <h3>{{ item.title }}</h3>
+            </div>
+          </a>
           <div class="nav-toolbar-row">
             <div class="lang-switch" role="group" :aria-label="txt('lang')">
               <a :class="{ on: siteLocale === 'en' }" :href="swapLocalePath('en')" @click.prevent="setLocale('en')">EN</a>
@@ -841,52 +916,65 @@ onUnmounted(() => {
               </svg>
             </button>
           </div>
-          <label class="search-box">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="11" cy="11" r="6.5" />
-              <path d="M16.2 16.2 21 21" />
-            </svg>
-            <input
-              v-model="searchQuery"
-              type="search"
-              :placeholder="txt('searchPlaceholder')"
-              autocomplete="off"
-            />
-          </label>
-          <p v-if="searchLoading" class="search-status">{{ txt('searching') }}</p>
-          <p v-else-if="searchQuery.trim().length >= 2 && !searchHits.length" class="search-status">{{ txt('searchNone') }}</p>
-          <a
-            v-for="item in searchHits"
-            :key="'nav-' + item.id"
-            class="search-hit"
-            :href="item.href"
-            @click="closeMenu()"
-          >
-            <img :src="coverOf(item, '/images/jungkook-hero.jpg', 'thumb')" :alt="item.title" loading="lazy" decoding="async" @error="coverErrorFallback" />
-            <div>
-              <small>{{ item.category }}</small>
-              <h3>{{ item.title }}</h3>
-            </div>
-          </a>
         </div>
-        <a :class="{ active: newsPage.name === 'home' }" :href="loc('/')" @click="closeMenu">{{ txt('navHome') }}</a>
-        <a :class="{ active: newsPage.name === 'charts' }" :href="loc('/charts/radio/')" @click="closeMenu">{{ txt('navCharts') }}</a>
-        <a :class="{ active: newsPage.name === 'category' && newsPage.slug === 'kpop' }" :href="loc('/kpop')" @click="closeMenu">KPOP</a>
-        <a :href="categoryHref(siteLocale, 'viral')" @click="closeMenu">{{ txt('navEntertainment') }}</a>
-        <a :href="categoryHref(siteLocale, 'celebridades')" @click="closeMenu">{{ txt('navPopular') }}</a>
-        <a :href="loc('/series')" @click="closeMenu">{{ txt('navSeries') }}</a>
-        <a :href="siteLocale === 'es' ? '/vote/?lang=es' : '/vote/?lang=en'" @click="closeMenu">{{ txt('navVote') }}</a>
-        <a v-if="FORUM_ENABLED" :class="{ active: newsPage.name === 'forum' }" :href="loc('/forum')" @click="closeMenu">{{ txt('navForum') }}</a>
-        <template v-if="!isSignedIn">
-          <button class="nav-auth nav-auth-solid" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
-          <button class="nav-auth" type="button" @click="openAuth('register')">{{ txt('navRegister') }}</button>
-        </template>
-        <template v-else>
-          <a class="nav-auth" :href="profileHref()" @click="closeMenu">{{ txt('navProfile') }}</a>
-          <a class="nav-auth" :href="profileEditHref()" @click="closeMenu">{{ txt('navSettings') }}</a>
-          <a v-if="isNewsStaff" class="nav-auth" :href="adminHref()" @click="closeMenu">{{ txt('navAdmin') }}</a>
-          <button class="nav-auth" type="button" @click="handleLogout">{{ txt('navLogout') }}</button>
-        </template>
+        <div class="nav-links">
+          <a class="nav-link" :class="{ active: newsPage.name === 'home' }" :href="loc('/')" @click="closeMenu">
+            <NavIcon name="home" /><span class="nav-label">{{ txt('navHome') }}</span><NavIcon name="chevron" class="nav-chev" />
+          </a>
+          <a class="nav-link" :class="{ active: newsPage.name === 'charts' }" :href="loc('/charts/radio/')" @click="closeMenu">
+            <NavIcon name="charts" /><span class="nav-label">{{ txt('navCharts') }}</span><NavIcon name="chevron" class="nav-chev" />
+          </a>
+          <div class="nav-group" :class="{ open: kpopOpen }">
+            <a
+              class="nav-link nav-kpop"
+              :class="{ active: newsPage.name === 'category' && newsPage.slug === 'kpop' }"
+              :href="loc('/kpop')"
+              :aria-expanded="kpopOpen"
+              @click="onKpopRowClick"
+            >
+              <NavIcon name="crown" /><span class="nav-label">KPOP</span><NavIcon name="chevron" class="nav-chev" />
+            </a>
+            <div class="nav-sub">
+              <a :href="loc('/tag/bts')" @click="closeMenu"><span class="nav-mark nav-mark-bts">BTS</span><span>BTS</span></a>
+              <a :href="loc('/tag/twice')" @click="closeMenu"><span class="nav-mark nav-mark-twice">T</span><span>TWICE</span></a>
+              <a :href="loc('/tag/blackpink')" @click="closeMenu"><span class="nav-mark nav-mark-bp">BP</span><span>BLACKPINK</span></a>
+              <a :href="loc('/kpop')" @click="closeMenu"><NavIcon name="star" class="nav-mark-star" /><span>KPOP General</span></a>
+            </div>
+          </div>
+          <a class="nav-link" :href="categoryHref(siteLocale, 'viral')" @click="closeMenu">
+            <NavIcon name="entertainment" /><span class="nav-label">{{ txt('navEntertainment') }}</span><NavIcon name="chevron" class="nav-chev" />
+          </a>
+          <a class="nav-link" :href="categoryHref(siteLocale, 'celebridades')" @click="closeMenu">
+            <NavIcon name="star" /><span class="nav-label">{{ txt('navPopular') }}</span><NavIcon name="chevron" class="nav-chev" />
+          </a>
+          <a class="nav-link" :href="loc('/series')" @click="closeMenu">
+            <NavIcon name="series" /><span class="nav-label">{{ txt('navSeries') }}</span><NavIcon name="chevron" class="nav-chev" />
+          </a>
+          <a class="nav-link" :href="siteLocale === 'es' ? '/vote/?lang=es' : '/vote/?lang=en'" @click="closeMenu">
+            <NavIcon name="vote" /><span class="nav-label">{{ txt('navVote') }}</span><NavIcon name="chevron" class="nav-chev" />
+          </a>
+          <a v-if="FORUM_ENABLED" class="nav-link" :class="{ active: newsPage.name === 'forum' }" :href="loc('/forum')" @click="closeMenu">
+            <NavIcon name="forum" /><span class="nav-label">{{ txt('navForum') }}</span><NavIcon name="chevron" class="nav-chev" />
+          </a>
+          <template v-if="!isSignedIn">
+            <button class="nav-auth nav-auth-solid" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
+            <button class="nav-auth" type="button" @click="openAuth('register')">{{ txt('navRegister') }}</button>
+          </template>
+          <template v-else>
+            <a class="nav-link" :href="profileHref()" @click="closeMenu">
+              <NavIcon name="user" /><span class="nav-label">{{ txt('navProfile') }}</span><NavIcon name="chevron" class="nav-chev" />
+            </a>
+            <a class="nav-link" :href="profileEditHref()" @click="closeMenu">
+              <NavIcon name="settings" /><span class="nav-label">{{ txt('navSettings') }}</span><NavIcon name="chevron" class="nav-chev" />
+            </a>
+            <a v-if="isNewsStaff" class="nav-link" :href="adminHref()" @click="closeMenu">
+              <NavIcon name="shield" /><span class="nav-label">{{ txt('navAdmin') }}</span><NavIcon name="chevron" class="nav-chev" />
+            </a>
+            <button class="nav-logout" type="button" @click="handleLogout">
+              <NavIcon name="logout" /><span class="nav-label">{{ txt('navLogout') }}</span>
+            </button>
+          </template>
+        </div>
       </nav>
       <div class="actions">
         <div class="lang-switch" role="group" :aria-label="txt('lang')">

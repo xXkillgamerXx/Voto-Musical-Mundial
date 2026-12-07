@@ -367,10 +367,10 @@ const relatedSelectOptions = (
   emptyLabel: string,
 ) => {
   const seen = new Set<string>()
-  const rows = [`<option value="">${escapeAttr(emptyLabel)}</option>`]
   const selectedKey = String(selected || '')
     .trim()
     .toLowerCase()
+  const rows = [`<option value=""${selectedKey ? '' : ' selected'}>${escapeAttr(emptyLabel)}</option>`]
   if (selectedKey) {
     const match = items.find((item) => item.slug === selectedKey || item.name.toLowerCase() === selectedKey)
     if (!match) {
@@ -393,6 +393,9 @@ const relatedSelectOptions = (
 }
 
 const relatedEditorBlock = (count: number, tag = '', category = '') => {
+  // A purely numeric section is a leftover from an old bug (count leaked into category): treat as "this note's section".
+  if (/^\d+$/.test(String(category).trim())) category = ''
+  if (/^\d+$/.test(String(tag).trim())) tag = ''
   const n = clampRelatedCount(count)
   const safeTag = escapeAttr(tag)
   const safeCategory = escapeAttr(category)
@@ -440,13 +443,15 @@ const parseRelatedAttrs = (raw: string) => {
   }
 }
 
+// Only look inside the matching <select>; never leak into the next select (count = "3" became category="3").
 const readRelatedSelectValue = (block: string, className: string) => {
-  const re = new RegExp(
-    `class="${className}"[\\s\\S]*?<option[^>]*value=["']([^"']*)["'][^>]*selected|class="${className}"[\\s\\S]*?<option[^>]*selected[^>]*value=["']([^"']*)["']`,
-    'i',
-  )
-  const match = block.match(re)
-  return String(match?.[1] || match?.[2] || '').trim()
+  const select = block.match(new RegExp(`<select\\b[^>]*class=["']${className}["'][^>]*>([\\s\\S]*?)</select>`, 'i'))
+  if (!select) return ''
+  for (const option of select[1].match(/<option\b[^>]*>/gi) || []) {
+    if (!/\sselected\b/i.test(option)) continue
+    return String(option.match(/\bvalue=["']([^"']*)["']/i)?.[1] || '').trim()
+  }
+  return ''
 }
 
 const relatedPropsFromBlockHtml = (block: string) => {
