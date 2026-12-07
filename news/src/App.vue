@@ -63,7 +63,6 @@ const searchHits = ref<NewsCard[]>([])
 const searchLoading = ref(false)
 const searchInput = ref<HTMLInputElement | null>(null)
 const navSearchInput = ref<HTMLInputElement | null>(null)
-const kpopOpen = ref(false)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let analyticsTimer: ReturnType<typeof setTimeout> | null = null
 const slide = ref(0)
@@ -704,17 +703,6 @@ function closeMenu() {
   menuOpen.value = false
 }
 
-function onKpopRowClick(event: MouseEvent) {
-  if (!isCompactNav()) {
-    closeMenu()
-    return
-  }
-  // In the mobile menu the KPOP row expands its sub-sections instead of navigating.
-  event.preventDefault()
-  event.stopPropagation()
-  kpopOpen.value = !kpopOpen.value
-}
-
 watch(menuOpen, (open) => {
   document.documentElement.classList.toggle('nav-locked', open)
 })
@@ -919,42 +907,28 @@ onUnmounted(() => {
         </div>
         <div class="nav-links">
           <a class="nav-link" :class="{ active: newsPage.name === 'home' }" :href="loc('/')" @click="closeMenu">
-            <NavIcon name="home" /><span class="nav-label">{{ txt('navHome') }}</span><NavIcon name="chevron" class="nav-chev" />
+            <NavIcon name="home" /><span class="nav-label">{{ txt('navHome') }}</span>
           </a>
           <a class="nav-link" :class="{ active: newsPage.name === 'charts' }" :href="loc('/charts/radio/')" @click="closeMenu">
-            <NavIcon name="charts" /><span class="nav-label">{{ txt('navCharts') }}</span><NavIcon name="chevron" class="nav-chev" />
+            <NavIcon name="charts" /><span class="nav-label">{{ txt('navCharts') }}</span>
           </a>
-          <div class="nav-group" :class="{ open: kpopOpen }">
-            <a
-              class="nav-link nav-kpop"
-              :class="{ active: newsPage.name === 'category' && newsPage.slug === 'kpop' }"
-              :href="loc('/kpop')"
-              :aria-expanded="kpopOpen"
-              @click="onKpopRowClick"
-            >
-              <NavIcon name="crown" /><span class="nav-label">KPOP</span><NavIcon name="chevron" class="nav-chev" />
-            </a>
-            <div class="nav-sub">
-              <a :href="loc('/tag/bts')" @click="closeMenu"><span class="nav-mark nav-mark-bts">BTS</span><span>BTS</span></a>
-              <a :href="loc('/tag/twice')" @click="closeMenu"><span class="nav-mark nav-mark-twice">T</span><span>TWICE</span></a>
-              <a :href="loc('/tag/blackpink')" @click="closeMenu"><span class="nav-mark nav-mark-bp">BP</span><span>BLACKPINK</span></a>
-              <a :href="loc('/kpop')" @click="closeMenu"><NavIcon name="star" class="nav-mark-star" /><span>KPOP General</span></a>
-            </div>
-          </div>
+          <a class="nav-link" :class="{ active: newsPage.name === 'category' && newsPage.slug === 'kpop' }" :href="loc('/kpop')" @click="closeMenu">
+            <NavIcon name="crown" /><span class="nav-label">KPOP</span>
+          </a>
           <a class="nav-link" :href="categoryHref(siteLocale, 'viral')" @click="closeMenu">
-            <NavIcon name="entertainment" /><span class="nav-label">{{ txt('navEntertainment') }}</span><NavIcon name="chevron" class="nav-chev" />
+            <NavIcon name="entertainment" /><span class="nav-label">{{ txt('navEntertainment') }}</span>
           </a>
           <a class="nav-link" :href="categoryHref(siteLocale, 'celebridades')" @click="closeMenu">
-            <NavIcon name="star" /><span class="nav-label">{{ txt('navPopular') }}</span><NavIcon name="chevron" class="nav-chev" />
+            <NavIcon name="star" /><span class="nav-label">{{ txt('navPopular') }}</span>
           </a>
           <a class="nav-link" :href="loc('/series')" @click="closeMenu">
-            <NavIcon name="series" /><span class="nav-label">{{ txt('navSeries') }}</span><NavIcon name="chevron" class="nav-chev" />
+            <NavIcon name="series" /><span class="nav-label">{{ txt('navSeries') }}</span>
           </a>
           <a class="nav-link" :href="siteLocale === 'es' ? '/vote/?lang=es' : '/vote/?lang=en'" @click="closeMenu">
-            <NavIcon name="vote" /><span class="nav-label">{{ txt('navVote') }}</span><NavIcon name="chevron" class="nav-chev" />
+            <NavIcon name="vote" /><span class="nav-label">{{ txt('navVote') }}</span>
           </a>
           <a v-if="FORUM_ENABLED" class="nav-link" :class="{ active: newsPage.name === 'forum' }" :href="loc('/forum')" @click="closeMenu">
-            <NavIcon name="forum" /><span class="nav-label">{{ txt('navForum') }}</span><NavIcon name="chevron" class="nav-chev" />
+            <NavIcon name="forum" /><span class="nav-label">{{ txt('navForum') }}</span>
           </a>
           <template v-if="!isSignedIn">
             <button class="nav-auth nav-auth-solid" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
@@ -962,13 +936,13 @@ onUnmounted(() => {
           </template>
           <template v-else>
             <a class="nav-link" :href="profileHref()" @click="closeMenu">
-              <NavIcon name="user" /><span class="nav-label">{{ txt('navProfile') }}</span><NavIcon name="chevron" class="nav-chev" />
+              <NavIcon name="user" /><span class="nav-label">{{ txt('navProfile') }}</span>
             </a>
             <a class="nav-link" :href="profileEditHref()" @click="closeMenu">
-              <NavIcon name="settings" /><span class="nav-label">{{ txt('navSettings') }}</span><NavIcon name="chevron" class="nav-chev" />
+              <NavIcon name="settings" /><span class="nav-label">{{ txt('navSettings') }}</span>
             </a>
             <a v-if="isNewsStaff" class="nav-link" :href="adminHref()" @click="closeMenu">
-              <NavIcon name="shield" /><span class="nav-label">{{ txt('navAdmin') }}</span><NavIcon name="chevron" class="nav-chev" />
+              <NavIcon name="shield" /><span class="nav-label">{{ txt('navAdmin') }}</span>
             </a>
             <button class="nav-logout" type="button" @click="handleLogout">
               <NavIcon name="logout" /><span class="nav-label">{{ txt('navLogout') }}</span>
@@ -1650,10 +1624,7 @@ onUnmounted(() => {
           <img class="brand-logo-light" src="/images/logo.webp" alt="Music Mundial" width="809" height="121" decoding="async" />
           <img class="brand-logo-dark" src="/images/logo-dark.webp" alt="Music Mundial" width="809" height="121" decoding="async" />
         </a>
-        <p>
-          {{ txt('footerBlurb') }}
-          <span>{{ txt('footerTag') }}</span>
-        </p>
+        <p>{{ txt('footerBlurb') }}</p>
       </div>
       <nav class="foot-col" :aria-label="txt('navHome')">
         <strong>{{ txt('explore') }}</strong>

@@ -1,11 +1,12 @@
 /**
  * Vote mission visit tracker for Music Mundial (news SPA).
- * With ?vmm= token: show a 20s reading panel, then report the visit.
+ * With ?vmm= token: show a 40s reading panel, then report the visit.
+ * Logged-in browsing: report the page only after 40s of visible reading.
  * Token session is independent of the news/Vote account logged in this browser.
  */
 
 const STORAGE_KEY = 'vmm_mission_visit_token'
-const DEFAULT_DWELL_SECONDS = 20
+const DEFAULT_DWELL_SECONDS = 40
 const PANEL_ID = 'vmm-mission-dwell'
 
 type VisitUpdate = {
@@ -475,6 +476,44 @@ const startTokenDwell = (token: string, pageUrl: string, dwellSeconds = DEFAULT_
 }
 
 let lastAuthenticatedPage = ''
+let authDwell: { key: string; stop: () => void } | null = null
+
+/** Logged-in readers: count the page only after DEFAULT_DWELL_SECONDS of visible time on it. */
+const startAuthenticatedDwell = (pageUrl: string) => {
+  authDwell?.stop()
+  const totalMs = DEFAULT_DWELL_SECONDS * 1000
+  let visibleMs = 0
+  let lastTick = document.visibilityState === 'visible' ? Date.now() : 0
+  let timerId = 0
+
+  const onVisibility = () => {
+    const now = Date.now()
+    if (document.visibilityState === 'visible') {
+      lastTick = now
+    } else if (lastTick) {
+      visibleMs += now - lastTick
+      lastTick = 0
+    }
+  }
+  const stop = () => {
+    window.clearInterval(timerId)
+    document.removeEventListener('visibilitychange', onVisibility)
+    if (authDwell?.key === pageUrl) authDwell = null
+  }
+
+  document.addEventListener('visibilitychange', onVisibility)
+  timerId = window.setInterval(() => {
+    const now = Date.now()
+    if (document.visibilityState === 'visible' && lastTick) {
+      visibleMs += now - lastTick
+      lastTick = now
+    }
+    if (visibleMs < totalMs) return
+    stop()
+    void reportAuthenticated(pageUrl)
+  }, 500)
+  authDwell = { key: pageUrl, stop }
+}
 
 /** Call on each news route change (and initial load). */
 export const reportMissionPageVisit = () => {
@@ -484,16 +523,16 @@ export const reportMissionPageVisit = () => {
   const token = fromQuery || storedToken()
   const pageUrl = currentPageUrl()
 
-  // Token path: require ~20s of visible reading before crediting the page.
+  // Token path: require ~40s of visible reading before crediting the page.
   // Keep this session independent of whatever account is logged into news/Vote here.
   if (token) {
     startTokenDwell(token, pageUrl, DEFAULT_DWELL_SECONDS)
     return
   }
 
-  // Host / logged-in browsing still counts page views without the curtain.
+  // Logged-in browsing counts too, but only after the reader stays on the page (silent timer, no curtain).
   if (pageUrl !== lastAuthenticatedPage) {
     lastAuthenticatedPage = pageUrl
-    void reportAuthenticated(pageUrl)
+    startAuthenticatedDwell(pageUrl)
   }
 }

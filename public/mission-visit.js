@@ -7,7 +7,7 @@
   try {
     var STORAGE_KEY = 'vmm_mission_visit_token';
     var PANEL_ID = 'vmm-mission-dwell';
-    var DWELL_SECONDS = 20;
+    var DWELL_SECONDS = 40;
     var params = new URLSearchParams(window.location.search || '');
     var tokenFromQuery = params.get('vmm');
     var token = tokenFromQuery;

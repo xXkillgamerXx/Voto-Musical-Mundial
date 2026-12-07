@@ -392,7 +392,7 @@ watch(bodyHtml, async () => {
             </div>
           </a>
           <div class="entertain-side">
-            <a v-for="item in post.related.slice(1, 4)" :key="item.id" :href="item.href">
+            <a v-for="(item, i) in post.related.slice(1, 6)" :key="item.id" :href="item.href" :class="{ 'more-extra': i >= 3 }">
               <img :src="coverOf(item, '/images/jungkook-hero.jpg', 'square')" :alt="item.title" loading="lazy" decoding="async" @error="coverErrorFallback" />
               <div>
                 <span class="etag">{{ item.category }}</span>

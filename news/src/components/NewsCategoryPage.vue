@@ -164,7 +164,7 @@ watch(() => [props.slug, props.locale], () => load(true))
             <div class="tag-row"><span class="category">{{ item.category }}</span></div>
           </div>
           <h3>{{ item.title }}</h3>
-          <time>{{ item.authorName ? `${t(loc, 'byAuthor')} ${item.authorName} · ` : '' }}{{ formatNewsDate(item.publishedAt, loc) }}</time>
+          <time>{{ formatNewsDate(item.publishedAt, loc) }}</time>
         </a>
         <div v-for="n in showInitialLoader ? 6 : 0" :key="'skel-' + n" class="pop-card pop-card-skel">
           <div class="photo skel"></div>

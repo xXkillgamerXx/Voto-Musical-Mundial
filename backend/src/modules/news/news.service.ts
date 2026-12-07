@@ -1678,7 +1678,7 @@ export class NewsService {
     const term = await this.tagTerm(locale, id);
     if (!term) throw new NotFoundException('No encontramos esa etiqueta.');
     const name = String(body.name || term.name).trim().slice(0, 200);
-    const description = String(body.description ?? term.description).trim().slice(0, 500);
+    const description = this.plainTagText(body.description ?? term.description).slice(0, 500);
     if (name) {
       await this.mysql.exec(locale, `UPDATE wpgn_terms SET name = ? WHERE term_id = ?`, [name, term.term_id]);
     }
@@ -1699,7 +1699,7 @@ export class NewsService {
           .slice(0, 12)
       : current.supporters;
     const next = {
-      about: body.about != null ? String(body.about).slice(0, 4000) : current.about,
+      about: body.about != null ? this.plainTagText(body.about).slice(0, 4000) : current.about,
       logoUrl: body.logoUrl != null ? String(body.logoUrl).trim().slice(0, 500) : current.logoUrl,
       coverUrl: body.coverUrl != null ? String(body.coverUrl).trim().slice(0, 500) : current.coverUrl,
       verified: body.verified != null ? Boolean(body.verified) : current.verified,
@@ -3290,17 +3290,32 @@ export class NewsService {
     };
   }
 
+  /** Tag copy is plain text: strip pasted HTML (<strong>, <b data-path-to-node…>) and entities. */
+  private plainTagText(value: unknown) {
+    return String(value || '')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0?39;|&apos;/gi, "'")
+      .replace(/&amp;/gi, '&')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   private presentTag(
     locale: NewsLocale,
     term: { term_id: number; slug: string; name: string; description: string },
     profile: ReturnType<NewsService['emptyTagProfile']>,
   ) {
+    const description = this.plainTagText(term.description);
     return {
       id: String(term.term_id),
       slug: term.slug,
       name: term.name,
-      description: term.description,
-      about: profile.about || term.description,
+      description,
+      about: this.plainTagText(profile.about) || description,
       logoUrl: profile.logoUrl,
       coverUrl: profile.coverUrl,
       verified: profile.verified,

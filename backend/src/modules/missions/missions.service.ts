@@ -24,7 +24,7 @@ type VisitConfig = {
   dwellSeconds: number;
 };
 
-const DEFAULT_VISIT_DWELL_SECONDS = 20;
+const DEFAULT_VISIT_DWELL_SECONDS = 40;
 const MIN_VISIT_DWELL_SECONDS = 0;
 const MAX_VISIT_DWELL_SECONDS = 120;
 

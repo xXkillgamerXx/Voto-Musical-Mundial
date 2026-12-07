@@ -36,6 +36,17 @@ const following = ref(false)
 const loc = computed(() => (props.locale === 'es' ? 'es' : 'en'))
 const homeHref = computed(() => withLocale('/', loc.value))
 
+// Tag copy is plain text; drop any pasted HTML tags or entities.
+const plain = (value?: string | null) =>
+  String(value || '')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/\s+/g, ' ')
+    .trim()
+
 const compact = (value: number) => {
   const count = Number(value || 0)
   if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
@@ -80,7 +91,7 @@ async function load(reset = true) {
         type: 'website',
         locale: loc.value,
         title: `${payload.name} — Music Mundial`,
-        description: payload.description || payload.about || `${payload.name} · Music Mundial`,
+        description: plain(payload.description) || plain(payload.about) || `${payload.name} · Music Mundial`,
         path: tagHref(loc.value, payload.slug || props.slug),
         image: payload.coverUrl || coverOf(payload.items?.[0], '/images/jungkook-hero.jpg', 'full'),
         imageAlt: payload.name,
@@ -119,16 +130,15 @@ watch(() => [props.slug, props.locale], () => load(true))
           <span class="crumbs-now">{{ page?.name || props.slug }}</span>
         </nav>
         <div class="tag-id">
-          <div class="tag-logo">
-            <img v-if="page?.logoUrl" :src="page.logoUrl" :alt="page.name" />
-            <span v-else>{{ (page?.name || props.slug).slice(0, 2) }}</span>
+          <div v-if="page?.logoUrl" class="tag-logo">
+            <img :src="page.logoUrl" :alt="page.name" />
           </div>
           <div>
             <h1>
               {{ page?.name || props.slug }}
               <svg v-if="page?.verified" viewBox="0 0 24 24" aria-label="Verificada"><path d="M12 2l2.2 1.6 2.6-.4 1.2 2.4 2.4 1.2-.4 2.6L22 12l-1.6 2.2.4 2.6-2.4 1.2-1.2 2.4-2.6-.4L12 22l-2.2-1.6-2.6.4-1.2-2.4-2.4-1.2.4-2.6L2 12l1.6-2.2-.4-2.6 2.4-1.2 1.2-2.4 2.6.4L12 2zm-1.2 13.2 5-5-1.4-1.4-3.6 3.6-1.6-1.6-1.4 1.4 3 3z" /></svg>
             </h1>
-            <p>{{ page?.description || (loc === 'en' ? 'Latest news and updates' : 'Lo último y las actualizaciones') }}</p>
+            <p>{{ plain(page?.description) || (loc === 'en' ? 'Latest news and updates' : 'Lo último y las actualizaciones') }}</p>
             <div class="tag-actions">
               <button type="button" :class="{ on: following }" @click="toggleFollow">
                 {{ following ? (loc === 'en' ? 'Following' : 'Siguiendo') : (loc === 'en' ? 'Follow' : 'Seguir') }}
@@ -167,7 +177,7 @@ watch(() => [props.slug, props.locale], () => load(true))
       <aside>
         <section v-if="page?.about" class="tag-card">
           <h2>{{ loc === 'en' ? 'About' : 'Acerca de' }} {{ page.name }}</h2>
-          <p>{{ page.about }}</p>
+          <p>{{ plain(page.about) }}</p>
         </section>
         <section v-if="page?.trending?.length" class="tag-card">
           <h2>{{ loc === 'en' ? 'Trending now' : 'Tendencia' }}</h2>
@@ -256,7 +266,7 @@ watch(() => [props.slug, props.locale], () => load(true))
 }
 .tag-stats b { display: block; font-size: 22px; }
 .tag-stats span { color: #c9bedd; font-size: 12px; }
-.tag-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, .7fr); gap: 22px; padding: 28px 0 48px; }
+.tag-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, .7fr); gap: 22px; padding-top: 28px; padding-bottom: 48px; }
 .tag-story { display: grid; grid-template-columns: 210px 1fr; gap: 14px; margin: 0 0 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .tag-story-photo { display: block; overflow: hidden; border-radius: 14px; }
 .tag-story img { width: 100%; height: 126px; object-fit: cover; }
@@ -275,5 +285,13 @@ watch(() => [props.slug, props.locale], () => load(true))
 @media (max-width: 860px) {
   .tag-layout, .tag-story, .tag-stats { grid-template-columns: 1fr; }
   .tag-id h1 { font-size: 30px; }
+  .tag-story img { height: auto; aspect-ratio: 16 / 9; }
+  .tag-story { gap: 10px; }
+  .tag-story h3 { font-size: 18px; }
+}
+@media (max-width: 560px) {
+  .tag-id { gap: 14px; align-items: flex-start; }
+  .tag-logo { width: 72px; height: 72px; flex: none; }
+  .tag-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

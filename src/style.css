@@ -1119,3 +1119,121 @@ html[data-theme='light'] .mission-detail-sheet__ghost {
 html[data-theme='light'] .mission-detail-sheet__ghost:hover {
   background: var(--theme-surface-hover) !important;
 }
+
+/* Missions page cards: light mode (cards, stat tiles, icons, progress). */
+html[data-theme='light'] .mission-card {
+  background: linear-gradient(160deg, #ffffff 0%, #faf8ff 100%) !important;
+  border-color: var(--theme-border) !important;
+  box-shadow: var(--theme-card-shadow) !important;
+}
+
+html[data-theme='light'] .mission-card--featured {
+  border-color: rgba(245, 158, 11, 0.4) !important;
+  background: linear-gradient(160deg, #ffffff 0%, #fffbeb 100%) !important;
+}
+
+html[data-theme='light'] .mission-card--done {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+  background: linear-gradient(160deg, #ffffff 0%, #f0fdf4 100%) !important;
+}
+
+html[data-theme='light'] .mission-card__wash {
+  opacity: 0.3 !important;
+}
+
+html[data-theme='light'] .mission-card__track {
+  background: #e2e8f0 !important;
+  border-color: var(--theme-border) !important;
+  box-shadow: none;
+}
+
+html[data-theme='light'] .mission-card__icon {
+  box-shadow: none !important;
+}
+
+html[data-theme='light'] .mission-card__icon--facebook {
+  border-color: rgba(37, 99, 235, 0.3);
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+html[data-theme='light'] .mission-card__icon--instagram {
+  border-color: rgba(190, 24, 93, 0.28);
+  background: #fdf2f8;
+  color: #be185d;
+}
+
+html[data-theme='light'] .mission-card__icon--google {
+  border-color: rgba(220, 38, 38, 0.28);
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
+html[data-theme='light'] .mission-card__icon--reading {
+  border-color: rgba(14, 116, 144, 0.3);
+  background: #ecfeff;
+  color: #0e7490;
+}
+
+html[data-theme='light'] .mission-card__icon--vote {
+  border-color: rgba(217, 119, 6, 0.32);
+  background: #fffbeb;
+  color: #b45309;
+}
+
+html[data-theme='light'] .mission-card__icon--tiktok,
+html[data-theme='light'] .mission-card__icon--twitter,
+html[data-theme='light'] .mission-card__icon--whatsapp,
+html[data-theme='light'] .mission-card__icon--share,
+html[data-theme='light'] .mission-card__icon--default {
+  border-color: rgba(109, 40, 217, 0.28);
+  background: #f5f3ff;
+  color: #6d28d9;
+}
+
+html[data-theme='light'] .mission-card [class*='bg-emerald-400/10'][disabled],
+html[data-theme='light'] .mission-card .mission-card__cta[disabled] {
+  background: #dcfce7 !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+  color: #166534 !important;
+}
+
+html[data-theme='light'] .mission-stat--points {
+  background: #fffbeb !important;
+  border-color: rgba(245, 158, 11, 0.35) !important;
+  box-shadow: var(--theme-card-shadow) !important;
+}
+
+html[data-theme='light'] .mission-stat--done {
+  background: #fdf4ff !important;
+  border-color: rgba(192, 38, 211, 0.28) !important;
+  box-shadow: var(--theme-card-shadow) !important;
+}
+
+html[data-theme='light'] .mission-stat--points [class*='text-amber'] {
+  color: #92400e !important;
+}
+
+html[data-theme='light'] .mission-stat--done [class*='text-fuchsia'] {
+  color: #86198f !important;
+}
+
+html[data-theme='light'] .mission-stat > span,
+html[data-theme='light'] .mission-stat span[class*='bg-'] {
+  box-shadow: none;
+}
+
+html[data-theme='light'] .mission-howto {
+  background: var(--theme-surface) !important;
+  border-color: var(--theme-border) !important;
+  box-shadow: var(--theme-card-shadow) !important;
+}
+
+html[data-theme='light'] .mission-howto > .pointer-events-none {
+  opacity: 0.12;
+}
+
+html[data-theme='light'] .mission-howto__step {
+  background: var(--theme-surface-tint) !important;
+  border-color: var(--theme-border) !important;
+}

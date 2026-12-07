@@ -92,6 +92,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5174,
     strictPort: true,
+    allowedHosts: ['.trycloudflare.com'],
     fs: {
       allow: [searchForWorkspaceRoot(process.cwd())],
     },
