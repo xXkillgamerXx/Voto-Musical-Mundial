@@ -931,17 +931,17 @@ onUnmounted(() => {
             <NavIcon name="forum" /><span class="nav-label">{{ txt('navForum') }}</span>
           </a>
           <template v-if="!isSignedIn">
-            <button class="nav-auth nav-auth-solid" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
-            <button class="nav-auth" type="button" @click="openAuth('register')">{{ txt('navRegister') }}</button>
+            <button class="nav-auth nav-auth-solid nav-account" type="button" @click="openAuth('login')">{{ txt('navLogin') }}</button>
+            <button class="nav-auth nav-account" type="button" @click="openAuth('register')">{{ txt('navRegister') }}</button>
           </template>
           <template v-else>
-            <a class="nav-link" :href="profileHref()" @click="closeMenu">
+            <a class="nav-link nav-account" :href="profileHref()" @click="closeMenu">
               <NavIcon name="user" /><span class="nav-label">{{ txt('navProfile') }}</span>
             </a>
-            <a class="nav-link" :href="profileEditHref()" @click="closeMenu">
+            <a class="nav-link nav-account" :href="profileEditHref()" @click="closeMenu">
               <NavIcon name="settings" /><span class="nav-label">{{ txt('navSettings') }}</span>
             </a>
-            <a v-if="isNewsStaff" class="nav-link" :href="adminHref()" @click="closeMenu">
+            <a v-if="isNewsStaff" class="nav-link nav-account" :href="adminHref()" @click="closeMenu">
               <NavIcon name="shield" /><span class="nav-label">{{ txt('navAdmin') }}</span>
             </a>
             <button class="nav-logout" type="button" @click="handleLogout">

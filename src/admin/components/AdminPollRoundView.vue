@@ -1,11 +1,16 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import {
+  createAdminArtist,
+  createAdminArtistAlbum,
+  createAdminArtistSong,
   createAdminContestant,
   deleteAdminContestant,
   deleteAdminRound,
   generateAdminVersus,
+  getAdminAlbums,
   getAdminArtists,
+  getAdminSongs,
   getAdminRounds,
   updateAdminContestant,
   updateAdminRound,
@@ -30,6 +35,9 @@ const poll = ref(null)
 const round = ref(null)
 const rounds = ref([])
 const artists = ref([])
+const songs = ref([])
+const albums = ref([])
+const pickerKind = ref('solo')
 const roundContestants = ref([])
 const roundForm = ref({
   title: '',
@@ -56,13 +64,47 @@ const roundEndAtInput = ref(null)
 const selectedGroupArtistIds = ref([])
 const contestantToRemove = ref(null)
 const artistSearch = ref('')
+const quickName = ref('')
+const quickArtistId = ref('')
+const quickAlbumId = ref('')
+const isCreatingOption = ref(false)
 const draggedVersusContestantId = ref('')
 const isReorderingVersus = ref(false)
 const errorMessage = ref('')
 const successMessage = ref('')
 const copiedEmbed = ref('')
 
-const roundArtistIds = computed(() => new Set(roundContestants.value.map((contestant) => contestant.artistId)))
+const roundArtistIds = computed(() => new Set(
+  roundContestants.value
+    .filter((contestant) => !contestant.songId && !contestant.albumId)
+    .map((contestant) => String(contestant.artistId)),
+))
+const voteSubject = computed(() => {
+  const raw = String(poll.value?.voteSubject || poll.value?.config?.voteSubject || 'artist').toLowerCase()
+  if (raw === 'group' || raw === 'band' || raw === 'banda') return 'group'
+  if (raw === 'song' || raw === 'songs' || raw === 'cancion' || raw === 'canciones') return 'song'
+  return 'artist'
+})
+const focusArtistId = computed(() => String(poll.value?.focusArtistId || poll.value?.config?.focusArtistId || ''))
+const optionNoun = computed(() => 'opciones')
+const createOptionLabel = computed(() => (
+  pickerKind.value === 'song' ? 'Crear canción'
+    : pickerKind.value === 'album' ? 'Crear álbum'
+      : pickerKind.value === 'group' ? 'Crear banda'
+        : 'Crear artista'
+))
+const createOptionPlaceholder = computed(() => (
+  pickerKind.value === 'song' ? 'Título de la canción'
+    : pickerKind.value === 'album' ? 'Título del álbum'
+      : pickerKind.value === 'group' ? 'Nombre de la banda'
+        : 'Nombre del artista'
+))
+const pickerTabs = [
+  { id: 'solo', label: 'Artistas' },
+  { id: 'group', label: 'Bandas' },
+  { id: 'album', label: 'Álbumes' },
+  { id: 'song', label: 'Canciones' },
+]
 const currentRoundIndex = computed(() => rounds.value.findIndex((item) => item.id === props.roundId))
 const previousRound = computed(() => {
   if (currentRoundIndex.value <= 0) {
@@ -73,20 +115,63 @@ const previousRound = computed(() => {
 })
 const previousWinnerIds = computed(() => previousRound.value?.winnerIds || [])
 const availableArtistsBase = computed(() => {
-  const sourceArtists = previousRound.value
-    ? artists.value.filter((artist) => previousWinnerIds.value.includes(artist.id))
-    : artists.value
+  const allowed = previousRound.value ? new Set(previousWinnerIds.value.map(String)) : null
+  const passes = (id) => !allowed || allowed.has(String(id))
+  const usedSongIds = new Set(roundContestants.value.map((contestant) => String(contestant.songId || '')).filter(Boolean))
+  const usedAlbumIds = new Set(roundContestants.value.map((contestant) => String(contestant.albumId || contestant.album?.id || '')).filter(Boolean))
 
-  return sourceArtists.filter((artist) => !roundArtistIds.value.has(artist.id))
+  const people = artists.value
+    .filter((artist) => !roundArtistIds.value.has(String(artist.id)))
+    .filter((artist) => passes(artist.id))
+    .map((artist) => ({
+      ...artist,
+      id: String(artist.id),
+      optionKind: artist.kind === 'group' ? 'group' : 'solo',
+    }))
+
+  const songRows = (Array.isArray(songs.value) ? songs.value : [])
+    .filter((song) => !usedSongIds.has(String(song.id)))
+    .filter((song) => passes(`song:${song.id}`))
+    .map((song) => ({
+      id: `song:${song.id}`,
+      songId: String(song.id),
+      name: song.title,
+      group: song.artist?.name || '',
+      photoUrl: song.coverUrl || '',
+      image: song.coverUrl || '',
+      optionKind: 'song',
+    }))
+
+  const albumRows = (Array.isArray(albums.value) ? albums.value : [])
+    .filter((album) => !usedAlbumIds.has(String(album.id)))
+    .filter((album) => passes(`album:${album.id}`))
+    .map((album) => ({
+      id: `album:${album.id}`,
+      albumId: String(album.id),
+      name: album.title,
+      group: album.artist?.name || '',
+      photoUrl: album.coverUrl || album.image || '',
+      image: album.coverUrl || album.image || '',
+      optionKind: 'album',
+    }))
+
+  return [...people, ...albumRows, ...songRows]
 })
+const pickerCounts = computed(() => ({
+  solo: availableArtistsBase.value.filter((item) => item.optionKind === 'solo').length,
+  group: availableArtistsBase.value.filter((item) => item.optionKind === 'group').length,
+  album: availableArtistsBase.value.filter((item) => item.optionKind === 'album').length,
+  song: availableArtistsBase.value.filter((item) => item.optionKind === 'song').length,
+}))
 const availableArtists = computed(() => {
   const search = artistSearch.value.trim().toLowerCase()
+  const inTab = availableArtistsBase.value.filter((item) => item.optionKind === pickerKind.value)
 
   if (!search) {
-    return availableArtistsBase.value
+    return inTab
   }
 
-  return availableArtistsBase.value.filter((artist) =>
+  return inTab.filter((artist) =>
     [
       artist.name,
       artist.group,
@@ -101,11 +186,27 @@ const availableArtists = computed(() => {
 })
 const currentContestants = computed(() =>
   roundContestants.value
-    .map((contestant, index) => ({
-      ...contestant,
-      order: Number(contestant.order ?? index),
-      artist: artists.value.find((artist) => artist.id === contestant.artistId),
-    }))
+    .map((contestant, index) => {
+      const realArtist = artists.value.find((artist) => artist.id === String(contestant.artistId)) || contestant.artist
+      const song = contestant.song
+      const album = contestant.album
+      const release = song || album
+      return {
+        ...contestant,
+        order: Number(contestant.order ?? index),
+        artist: release
+          ? {
+              ...realArtist,
+              name: release.title,
+              photoUrl: release.coverUrl || realArtist?.photoUrl || realArtist?.image,
+              image: release.coverUrl || realArtist?.image,
+              group: realArtist?.name || '',
+              fandom: realArtist?.name || '',
+              kind: song ? 'song' : 'album',
+            }
+          : realArtist,
+      }
+    })
     .sort((current, next) => current.order - next.order),
 )
 
@@ -220,11 +321,12 @@ const groupEmbedRows = computed(() =>
       }))
     : [],
 )
-const availableArtistsHelp = computed(() =>
-  previousRound.value
-    ? `Solo puedes asignar ganadores de ${previousRound.value.title || 'la ronda anterior'}.`
-    : 'Agrega artistas a esta ronda.',
-)
+const availableArtistsHelp = computed(() => {
+  if (previousRound.value) {
+    return `Solo puedes asignar ganadores de ${previousRound.value.title || 'la ronda anterior'}.`
+  }
+  return 'Elige Artistas, Bandas, Álbumes o Canciones y pulsa Agregar. Sirve en lista y en versus.'
+})
 const versusSetupHint = computed(() => {
   if (currentContestants.value.length < 2) {
     return 'Agrega al menos 2 artistas para crear el primer VS.'
@@ -285,12 +387,21 @@ const copyToClipboard = async (value, type) => {
 }
 
 const loadArtists = async () => {
-  const rows = await getAdminArtists()
+  const rows = await getAdminArtists(500)
   artists.value = rows.map((artist) => ({
     ...(artist.metadata || {}),
     ...artist,
     id: String(artist.id),
+    kind: artist.kind === 'group' ? 'group' : 'solo',
   }))
+}
+
+const loadSongs = async () => {
+  songs.value = await getAdminSongs(500)
+}
+
+const loadAlbums = async () => {
+  albums.value = await getAdminAlbums(500)
 }
 
 const listenBaseData = async () => {
@@ -333,6 +444,71 @@ const listenBaseData = async () => {
   }
 
   roundContestants.value = round.value?.contestants || []
+  await Promise.all([loadSongs(), loadAlbums()])
+}
+
+const createRoundOption = async () => {
+  const name = quickName.value.trim()
+  if (!name || isCreatingOption.value) {
+    if (!name) errorMessage.value = 'Escribe el nombre.'
+    return
+  }
+  if (pickerKind.value === 'album' && !quickArtistId.value) {
+    errorMessage.value = 'Elige el artista o la banda del álbum.'
+    return
+  }
+  if (pickerKind.value === 'song' && !quickAlbumId.value) {
+    errorMessage.value = 'Elige el álbum de la canción.'
+    return
+  }
+
+  isCreatingOption.value = true
+  errorMessage.value = ''
+  successMessage.value = ''
+
+  try {
+    if (pickerKind.value === 'song') {
+      const album = albums.value.find((item) => String(item.id) === String(quickAlbumId.value))
+      const ownerId = String(album?.artistId || album?.artist?.id || '')
+      const song = await createAdminArtistSong(ownerId, { title: name, albumId: quickAlbumId.value })
+      quickName.value = ''
+      await loadSongs()
+      await addRoundContestant({
+        id: `song:${song.id}`,
+        songId: String(song.id),
+        name: song.title || name,
+      })
+      return
+    }
+
+    if (pickerKind.value === 'album') {
+      const album = await createAdminArtistAlbum(quickArtistId.value, { title: name })
+      quickName.value = ''
+      await loadAlbums()
+      await addRoundContestant({
+        id: `album:${album.id}`,
+        albumId: String(album.id),
+        name: album.title || name,
+      })
+      return
+    }
+
+    const created = await createAdminArtist({
+      name,
+      kind: pickerKind.value === 'group' ? 'group' : 'solo',
+      status: 'active',
+    })
+    quickName.value = ''
+    await loadArtists()
+    await addRoundContestant({
+      id: String(created.id),
+      name: created.name || name,
+    })
+  } catch (error) {
+    errorMessage.value = error?.message || 'No se pudo crear.'
+  } finally {
+    isCreatingOption.value = false
+  }
 }
 
 const addRoundContestant = async (artist) => {
@@ -343,7 +519,9 @@ const addRoundContestant = async (artist) => {
   try {
     await createAdminContestant(props.pollId, {
       roundId: props.roundId,
-      artistId: artist.id,
+      artistId: artist.songId || artist.albumId ? undefined : artist.id,
+      songId: artist.songId || undefined,
+      albumId: artist.albumId || undefined,
       votes: 0,
       manualVotes: 0,
       totalVotes: 0,
@@ -355,8 +533,8 @@ const addRoundContestant = async (artist) => {
     })
     successMessage.value = translate('admin.round.added')
     await listenBaseData()
-  } catch {
-    errorMessage.value = translate('admin.round.errors.add')
+  } catch (error) {
+    errorMessage.value = error?.message || translate('admin.round.errors.add')
   } finally {
     addingArtistId.value = ''
   }
@@ -637,7 +815,7 @@ onMounted(async () => {
       </div>
 
       <a
-        :href="`/admin/votaciones/${props.pollId}`"
+        :href="withAppBase(`/admin/votaciones/${props.pollId}`)"
         class="rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm font-black text-slate-200 transition hover:bg-white/10 hover:text-white"
       >
         Volver al panel
@@ -898,7 +1076,7 @@ onMounted(async () => {
           <p class="text-xs font-black uppercase tracking-[0.22em] text-fuchsia-300">
             Asignación
           </p>
-          <h3 class="mt-1 text-xl font-black text-white">{{ $t('admin.round.assignArtists') }}</h3>
+          <h3 class="mt-1 text-xl font-black text-white">Artistas, bandas, álbumes y canciones</h3>
           <p class="mt-1 text-xs text-slate-400">
             <span v-if="roundForm.type === 'versus'">
               {{ availableArtistsHelp }} Despues genera los VS automaticamente.
@@ -915,7 +1093,7 @@ onMounted(async () => {
         class="mt-4 rounded-2xl border border-cyan-300/20 bg-cyan-400/10 px-4 py-3 text-sm font-black text-cyan-100"
       >
         <i class="fa-solid fa-circle-notch fa-spin mr-2" aria-hidden="true"></i>
-        Actualizando artistas de esta ronda...
+        Actualizando esta ronda...
       </p>
 
       <div
@@ -963,9 +1141,62 @@ onMounted(async () => {
           <div class="flex items-center justify-between gap-3">
             <h4 class="text-lg font-black text-white">{{ $t('admin.round.available') }}</h4>
             <span class="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-slate-400">
-              {{ availableArtists.length }} / {{ availableArtistsBase.length }} artistas
+              {{ availableArtists.length }} {{ optionNoun }}
             </span>
           </div>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <button
+              v-for="tab in pickerTabs"
+              :key="tab.id"
+              type="button"
+              class="min-h-10 rounded-full px-4 text-xs font-black uppercase tracking-wide transition"
+              :class="pickerKind === tab.id
+                ? (tab.id === 'group' ? 'bg-fuchsia-400 text-slate-950' : tab.id === 'album' ? 'bg-amber-300 text-slate-950' : tab.id === 'song' ? 'bg-cyan-300 text-slate-950' : 'bg-white text-slate-950')
+                : 'border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'"
+              @click="pickerKind = tab.id"
+            >
+              {{ tab.label }}
+              <span class="ml-1 opacity-70">{{ pickerCounts[tab.id] }}</span>
+            </button>
+          </div>
+          <form class="mt-3 flex flex-col gap-2 sm:flex-row" @submit.prevent="createRoundOption">
+            <select
+              v-if="pickerKind === 'album'"
+              v-model="quickArtistId"
+              class="min-h-11 w-full rounded-2xl border border-white/10 bg-slate-950 px-4 text-sm font-bold text-white outline-none sm:max-w-56"
+            >
+              <option value="">Artista o banda</option>
+              <option v-for="artist in artists" :key="artist.id" :value="artist.id">
+                {{ artist.kind === 'group' ? 'Banda · ' : '' }}{{ artist.name }}
+              </option>
+            </select>
+            <select
+              v-if="pickerKind === 'song'"
+              v-model="quickAlbumId"
+              class="min-h-11 w-full rounded-2xl border border-white/10 bg-slate-950 px-4 text-sm font-bold text-white outline-none sm:max-w-56"
+            >
+              <option value="">Álbum de la canción</option>
+              <option v-for="album in albums" :key="album.id" :value="String(album.id)">
+                {{ album.title }}<template v-if="album.artist?.name"> · {{ album.artist.name }}</template>
+              </option>
+            </select>
+            <input
+              v-model="quickName"
+              type="text"
+              class="min-h-11 w-full rounded-2xl border border-fuchsia-300/30 bg-white/5 px-4 text-sm font-bold text-white outline-none transition placeholder:text-slate-500 focus:border-fuchsia-300/60"
+              :placeholder="createOptionPlaceholder"
+            />
+            <button
+              type="submit"
+              class="inline-flex min-h-11 shrink-0 items-center justify-center rounded-2xl bg-linear-to-r from-violet-500 to-fuchsia-500 px-4 text-xs font-black uppercase tracking-wide text-white disabled:opacity-60"
+              :disabled="isCreatingOption || Boolean(addingArtistId)"
+            >
+              {{ isCreatingOption ? 'Creando...' : createOptionLabel }}
+            </button>
+          </form>
+          <p class="mt-2 text-[11px] font-bold text-slate-500">
+            Se crea aquí y entra directo en esta ronda.
+          </p>
           <label class="relative mt-3 block">
             <i
               class="fa-solid fa-magnifying-glass pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-xs text-slate-500"
@@ -975,7 +1206,7 @@ onMounted(async () => {
               v-model="artistSearch"
               type="search"
               class="min-h-11 w-full rounded-2xl border border-white/10 bg-white/5 px-10 text-sm font-bold text-white outline-none transition placeholder:text-slate-500 focus:border-fuchsia-300/40 focus:bg-white/8"
-              placeholder="Buscar artista, fandom, pais o rol..."
+              :placeholder="pickerKind === 'song' ? 'Buscar canción...' : pickerKind === 'album' ? 'Buscar álbum...' : pickerKind === 'group' ? 'Buscar banda...' : 'Buscar artista...'"
             />
             <button
               v-if="artistSearch"
@@ -986,7 +1217,7 @@ onMounted(async () => {
               ×
             </button>
           </label>
-          <div class="mt-3 max-h-[300px] space-y-2 overflow-y-auto pr-1">
+          <div class="mt-3 max-h-[420px] space-y-2 overflow-y-auto pr-1">
             <div
               v-for="artist in availableArtists"
               :key="artist.id"
@@ -1004,7 +1235,12 @@ onMounted(async () => {
                 </span>
                 <span class="min-w-0">
                   <span class="block truncate font-black text-white">{{ artist.name }}</span>
-                  <span class="block truncate text-xs text-slate-400">{{ getArtistGroup(artist) || 'Sin grupo' }}</span>
+                  <span class="block truncate text-xs text-slate-400">
+                    <template v-if="artist.optionKind === 'song'">Canción<span v-if="artist.group"> · {{ artist.group }}</span></template>
+                    <template v-else-if="artist.optionKind === 'album'">Álbum<span v-if="artist.group"> · {{ artist.group }}</span></template>
+                    <template v-else-if="artist.optionKind === 'group'">Banda</template>
+                    <template v-else>Artista</template>
+                  </span>
                 </span>
               </div>
               <button
@@ -1026,7 +1262,16 @@ onMounted(async () => {
                 La ronda anterior aun no tiene ganadores seleccionados.
               </span>
               <span v-else-if="artistSearch">
-                No encontramos artistas con esa busqueda.
+                Nada coincide con esa búsqueda.
+              </span>
+              <span v-else-if="pickerKind === 'song'">
+                Todavía no hay canciones. Créala aquí eligiendo su álbum.
+              </span>
+              <span v-else-if="pickerKind === 'album'">
+                Todavía no hay álbumes. Créalo aquí eligiendo su artista o banda.
+              </span>
+              <span v-else-if="pickerKind === 'group'">
+                Todavía no hay bandas en esta lista.
               </span>
               <span v-else>{{ $t('admin.round.emptyAvailable') }}</span>
             </p>
@@ -1040,7 +1285,7 @@ onMounted(async () => {
               {{ currentContestants.length }} asignados
             </span>
           </div>
-          <div class="mt-3 max-h-[300px] space-y-2 overflow-y-auto pr-1">
+          <div class="mt-3 max-h-[420px] space-y-2 overflow-y-auto pr-1">
             <div
               v-for="(contestant, index) in currentContestants"
               :key="contestant.id"
@@ -1057,8 +1302,12 @@ onMounted(async () => {
                   <span v-else>{{ contestant.artist?.name?.charAt(0) || 'A' }}</span>
                 </span>
                 <span class="min-w-0">
-                  <span class="block truncate font-black text-white">{{ contestant.artist?.name || 'Artista' }}</span>
-                  <span class="block truncate text-xs text-slate-400">{{ contestant.totalVotes || 0 }} votos</span>
+                  <span class="block truncate font-black text-white">{{ contestant.artist?.name || 'Participante' }}</span>
+                  <span class="block truncate text-xs text-slate-400">
+                    {{ contestant.song ? 'Canción' : (contestant.album ? 'Álbum' : (contestant.artist?.kind === 'group' ? 'Banda' : 'Artista')) }}
+                    <template v-if="contestant.artist?.group"> · {{ contestant.artist.group }}</template>
+                    · {{ contestant.totalVotes || 0 }} votos
+                  </span>
                 </span>
               </div>
               <div class="flex shrink-0 items-center gap-2">
@@ -1104,7 +1353,7 @@ onMounted(async () => {
               </div>
             </div>
             <p v-if="!currentContestants.length" class="rounded-2xl border border-white/10 bg-slate-950/45 p-5 text-sm font-bold text-slate-400">
-              Esta ronda aun no tiene artistas.
+              Esta ronda todavía no tiene participantes.
             </p>
           </div>
         </section>

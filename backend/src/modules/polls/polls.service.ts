@@ -2,6 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { PollStatus } from '@prisma/client';
 import { pollLookupWhere } from '../../common/poll-lookup';
 import { serialize } from '../../common/serialize';
+import { presentSongContestant } from '../../common/vote-subject';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 
@@ -77,7 +78,7 @@ export class PollsService {
         category: true,
         rounds: { orderBy: { createdAt: 'asc' } },
         contestants: {
-          include: { artist: true },
+          include: { artist: true, song: true, album: true },
           orderBy: [{ matchGroup: 'asc' }, { matchOrder: 'asc' }, { order: 'asc' }],
         },
       },
@@ -87,13 +88,17 @@ export class PollsService {
       throw new NotFoundException('La votacion no existe.');
     }
 
-    return serialize(withCountdownEnd(poll));
+    const payload = serialize(withCountdownEnd(poll));
+    return {
+      ...payload,
+      contestants: (payload.contestants || []).map((contestant) => presentSongContestant(contestant)),
+    };
   }
 
   async getResults(pollId: string, roundId?: string) {
     const poll = await this.prisma.poll.findFirst({
       where: pollLookupWhere(pollId),
-      select: { id: true },
+      select: { id: true, voteSubject: true },
     });
     if (!poll) throw new NotFoundException('La votacion no existe.');
 
@@ -108,20 +113,24 @@ export class PollsService {
 
     const contestants = await this.prisma.contestant.findMany({
       where: { pollId: poll.id, roundId: resolvedRoundId },
-      include: { artist: true },
+      include: { artist: true, song: true, album: true },
       orderBy: [{ matchGroup: 'asc' }, { matchOrder: 'asc' }, { order: 'asc' }],
     });
 
     const results = contestants
       .map((contestant) => {
+        const presented = contestant.songId || contestant.albumId
+          ? presentSongContestant(serialize(contestant))
+          : serialize(contestant);
         const redisVotes = redisScores.get(contestant.id.toString()) || 0;
         const votes = Number(contestant.votes) + redisVotes;
         const manualVotes = Number(contestant.manualVotes);
         return {
           id: contestant.id.toString(),
           contestantId: contestant.id.toString(),
-          artistId: contestant.artistId.toString(),
-          artist: serialize(contestant.artist),
+          artistId: String(presented.artistId),
+          songId: contestant.songId ? contestant.songId.toString() : null,
+          artist: presented.artist,
           totalVotes: votes + manualVotes,
           matchGroup: contestant.matchGroup,
           matchOrder: contestant.matchOrder,

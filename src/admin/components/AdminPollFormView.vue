@@ -5,6 +5,7 @@ import AdminPollNotifyPanel from './AdminPollNotifyPanel.vue'
 import AdminPollCommentsModerationPanel from './AdminPollCommentsModerationPanel.vue'
 import {
   createAdminPoll,
+  getAdminArtists,
   getAdminPollCategories,
   updateAdminPoll,
   uploadAdminImage,
@@ -42,11 +43,14 @@ const emptyPoll = {
   hideCountdown: false,
   closingReminderDays: 1,
   commentsMode: 'open',
+  voteSubject: 'artist',
+  focusArtistId: '',
 }
 
 const pollForm = ref({ ...emptyPoll })
 const activeLocale = ref('es')
 const categories = ref([])
+const artists = ref([])
 const isLoading = ref(false)
 const isSaving = ref(false)
 const isUploadingBanner = ref(false)
@@ -266,6 +270,10 @@ const loadPoll = async () => {
           .toLowerCase()
         return raw === 'moderated' || raw === 'disabled' ? raw : 'open'
       })(),
+      voteSubject: ['artist', 'group', 'song'].includes(String(poll.voteSubject || poll.config?.voteSubject || 'artist'))
+        ? String(poll.voteSubject || poll.config?.voteSubject || 'artist')
+        : 'artist',
+      focusArtistId: poll.focusArtistId ? String(poll.focusArtistId) : String(poll.config?.focusArtistId || ''),
     }
   } catch {
     errorMessage.value = translate('admin.pollForm.errors.load')
@@ -322,6 +330,10 @@ const savePoll = async () => {
     commentsMode: ['open', 'moderated', 'disabled'].includes(pollForm.value.commentsMode)
       ? pollForm.value.commentsMode
       : 'open',
+    voteSubject: ['artist', 'group', 'song'].includes(pollForm.value.voteSubject)
+      ? pollForm.value.voteSubject
+      : 'artist',
+    focusArtistId: pollForm.value.voteSubject === 'song' ? pollForm.value.focusArtistId : '',
     isLive: pollForm.value.status === 'live',
     winnersStatus: pollForm.value.status === 'closed' ? 'selected' : 'pending',
   }
@@ -351,6 +363,16 @@ const savePoll = async () => {
 
 onMounted(async () => {
   await loadCategories()
+  try {
+    const rows = await getAdminArtists(500)
+    artists.value = (rows || []).map((artist) => ({
+      id: String(artist.id),
+      name: artist.name,
+      kind: artist.kind === 'group' ? 'group' : 'solo',
+    }))
+  } catch {
+    artists.value = []
+  }
   await loadPoll()
 })
 </script>
@@ -371,7 +393,7 @@ onMounted(async () => {
       </div>
 
       <a
-        href="/admin/votaciones"
+        :href="withAppBase('/admin/votaciones')"
         class="rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm font-black text-slate-200 transition hover:bg-white/10 hover:text-white"
       >
         {{ $t('admin.pollForm.backToList') }}
@@ -502,6 +524,20 @@ onMounted(async () => {
                 min="2000"
                 class="mt-2 min-h-12 w-full rounded-2xl border border-white/10 bg-white/5 px-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-fuchsia-300/40"
               />
+            </label>
+          </div>
+
+          <div class="grid gap-4 sm:grid-cols-2">
+            <label class="block">
+              <span class="text-xs font-bold uppercase tracking-widest text-slate-400">Qué se vota</span>
+              <select
+                v-model="pollForm.voteSubject"
+                class="mt-2 min-h-12 w-full rounded-2xl border border-white/10 bg-slate-950 px-4 text-sm text-white outline-none transition focus:border-fuchsia-300/40"
+              >
+                <option value="artist">Artistas</option>
+                <option value="group">Bandas</option>
+                <option value="song">Canciones</option>
+              </select>
             </label>
           </div>
 
@@ -791,7 +827,7 @@ onMounted(async () => {
               {{ isSaving ? $t('admin.common.saving') : isEditing ? $t('admin.pollForm.saveEdit') : $t('admin.pollForm.saveCreate') }}
             </button>
             <a
-              href="/admin/votaciones"
+              :href="withAppBase('/admin/votaciones')"
               class="grid min-h-12 place-items-center rounded-2xl border border-white/10 bg-white/5 px-5 text-sm font-black text-slate-200 transition hover:bg-white/10"
             >
               {{ $t('common.actions.cancel') }}

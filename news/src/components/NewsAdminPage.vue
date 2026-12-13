@@ -5,6 +5,7 @@ import NewsAdminAuthors from './NewsAdminAuthors.vue'
 import NewsAdminCategories from './NewsAdminCategories.vue'
 import NewsAdminForum from './NewsAdminForum.vue'
 import NewsAdminPages from './NewsAdminPages.vue'
+import NewsAdminComments from './NewsAdminComments.vue'
 import NewsAdminReports from './NewsAdminReports.vue'
 import NewsAdminTags from './NewsAdminTags.vue'
 import NewsAdminUsers from './NewsAdminUsers.vue'
@@ -78,7 +79,7 @@ type Overview = {
 }
 
 const props = defineProps<{
-  section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'media' | 'post-form' | 'post-comments'
+  section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'comments' | 'reports' | 'users' | 'api-keys' | 'charts' | 'media' | 'post-form' | 'post-comments'
   postId?: string
   newsLocale?: 'es' | 'en'
 }>()
@@ -185,6 +186,7 @@ const pageTitle = computed(() => {
   if (section.value === 'tags') return 'Etiquetas'
   if (section.value === 'forum') return 'Foro'
   if (section.value === 'pages') return 'Páginas'
+  if (section.value === 'comments') return 'Moderación de comentarios'
   if (section.value === 'reports') return 'Reportes'
   if (section.value === 'users') return 'Usuarios'
   if (section.value === 'api-keys') return 'API keys'
@@ -216,6 +218,9 @@ const pageLead = computed(() => {
   if (section.value === 'tags') return 'Cada etiqueta tiene su página. Aquí se configura la ficha.'
   if (section.value === 'forum') return 'Salas del foro, textos ES/EN, VIP y temas (fijar, cerrar u ocultar).'
   if (section.value === 'pages') return 'About, términos, cookies, privacidad, DMCA y contacto. Editable por idioma.'
+  if (section.value === 'comments') {
+    return 'Modera comentarios de todas las notas y activa o apaga los comentarios en todo el sitio.'
+  }
   if (section.value === 'reports') return 'Bandeja de comentarios reportados y opciones del modal de reporte.'
   if (section.value === 'users') return 'Cuentas de Vote Music Mundial: bloquear, roles, puntos y eliminar.'
   if (section.value === 'api-keys') {
@@ -492,6 +497,10 @@ onUnmounted(() => {
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7zM14 3v5h5" /></svg>
             Páginas
           </a>
+          <a :class="{ on: section === 'comments' }" href="/es/admin/comentarios" @click="closeNav">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H8l-4 4V5zm4 3h8v2H8V8zm0 4h5v2H8v-2z" /></svg>
+            Comentarios
+          </a>
           <a :class="{ on: section === 'reports' }" href="/es/admin/reportes" @click="closeNav">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 16H3L12 3zm0 5v5m0 3h.01" /></svg>
             Reportes
@@ -596,6 +605,7 @@ onUnmounted(() => {
         <NewsAdminMedia v-else-if="section === 'media'" />
         <NewsAdminForum v-else-if="section === 'forum'" :create-tick="forumCreateTick" />
         <NewsAdminPages v-else-if="section === 'pages'" />
+        <NewsAdminComments v-else-if="section === 'comments'" />
         <NewsAdminReports v-else-if="section === 'reports'" />
         <NewsAdminUsers v-else-if="section === 'users'" />
         <NewsAdminApiKeys v-else-if="section === 'api-keys'" />

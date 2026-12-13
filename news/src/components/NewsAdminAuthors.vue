@@ -29,9 +29,12 @@ type Author = {
   email?: string
   slug?: string
   bio?: string
+  shortBio?: string
+  jobTitle?: string
   photoUrl?: string
   website?: string
   socials?: AuthorSocialsPayload
+  sameAs?: string[]
   postCount?: number
   href?: string
   linkedUserId?: string
@@ -61,6 +64,8 @@ const form = ref({
   name: '',
   slug: '',
   bio: '',
+  shortBio: '',
+  jobTitle: '',
   website: '',
   photoUrl: '',
   linkedUserId: '',
@@ -144,6 +149,8 @@ const pick = (author: Author) => {
     name: author.name || '',
     slug: author.slug || '',
     bio: author.bio || '',
+    shortBio: author.shortBio || '',
+    jobTitle: author.jobTitle || '',
     website: author.website || '',
     photoUrl: author.photoUrl || '',
     linkedUserId: author.linkedUserId || '',
@@ -175,7 +182,17 @@ const openCreate = () => {
   closeSocialModal()
   closeTransfer()
   closeDelete()
-  form.value = { name: '', slug: '', bio: '', website: '', photoUrl: '', linkedUserId: '', socialItems: [] }
+  form.value = {
+    name: '',
+    slug: '',
+    bio: '',
+    shortBio: '',
+    jobTitle: '',
+    website: '',
+    photoUrl: '',
+    linkedUserId: '',
+    socialItems: [],
+  }
   linkedAccount.value = null
 }
 
@@ -253,6 +270,8 @@ const createAuthor = async () => {
       locale: locale.value,
       name,
       bio: form.value.bio,
+      shortBio: form.value.shortBio,
+      jobTitle: form.value.jobTitle,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
       socials: socialItemsToPayload(form.value.socialItems),
@@ -284,6 +303,8 @@ const copyToOtherLocale = async () => {
       name: form.value.name,
       slug: form.value.slug,
       bio: form.value.bio,
+      shortBio: form.value.shortBio,
+      jobTitle: form.value.jobTitle,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
       socials: socialItemsToPayload(form.value.socialItems),
@@ -466,6 +487,8 @@ const save = async () => {
       name: form.value.name,
       slug: form.value.slug,
       bio: form.value.bio,
+      shortBio: form.value.shortBio,
+      jobTitle: form.value.jobTitle,
       website: form.value.website,
       photoUrl: form.value.photoUrl,
       socials: socialItemsToPayload(form.value.socialItems),
@@ -603,21 +626,38 @@ onUnmounted(() => {
           </small>
         </label>
         <label class="na-field">
+          <span>Cargo (jobTitle)</span>
+          <input
+            v-model="form.jobTitle"
+            type="text"
+            maxlength="120"
+            placeholder="Senior Entertainment Writer"
+          />
+          <small class="na-help">Sale en el JSON-LD Person de cada nota. Ej. Editor, Redactor, Correspondent.</small>
+        </label>
+        <label class="na-field">
+          <span>Bio corta (E-E-A-T, máx. 300)</span>
+          <textarea v-model="form.shortBio" rows="3" maxlength="300"></textarea>
+          <small class="na-help">Descripción corta para schema.org Person.description. Si está vacía, se usa un recorte de la bio.</small>
+        </label>
+        <label class="na-field">
           <span>Bio</span>
           <textarea v-model="form.bio" rows="5" maxlength="2000"></textarea>
         </label>
         <label class="na-field">
-          <span>Web</span>
+          <span>Sitio personal</span>
           <input v-model="form.website" type="url" maxlength="300" placeholder="https://" />
         </label>
       </div>
 
       <div class="na-authors-section">
         <div class="na-authors-section-head">
-          <strong>Redes sociales</strong>
+          <strong>Redes / sameAs</strong>
           <button class="na-btn solid" type="button" @click="openAddSocial">+ Agregar red social</button>
         </div>
-        <p class="na-help">Se muestran con su icono en la página pública del autor.</p>
+        <p class="na-help">
+          LinkedIn, X, Instagram, Muck Rack u otras. Estas URLs alimentan Person.sameAs en notas y en la página del autor.
+        </p>
         <p v-if="!form.socialItems.length" class="na-help">
           Aún no hay redes sociales. Pulsa “+ Agregar red social” para añadir una.
         </p>

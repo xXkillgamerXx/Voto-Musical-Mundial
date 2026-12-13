@@ -109,6 +109,7 @@ model Artist {
   followersCount   BigInt           @default(0) @map("followers_count")
   totalVotes       BigInt           @default(0) @map("total_votes")
   popularityScore  BigInt           @default(0) @map("popularity_score")
+  kind             String           @default("solo")
   metadata         Json             @default("{}")
   createdAt        DateTime         @default(now()) @map("created_at")
   updatedAt        DateTime         @updatedAt @map("updated_at")
@@ -116,7 +117,13 @@ model Artist {
   contestants      Contestant[]
   followers        ArtistFollower[]
   supporters       ArtistSupporter[]
+  songs            Song[]
+  albums           Album[]
+  groupMembers     ArtistMember[]   @relation("GroupMembers")
+  memberOf         ArtistMember[]   @relation("MemberGroups")
+  focusedPolls     Poll[]           @relation("PollFocusArtist")
 
+  @@index([kind])
   @@map("artists")
 }
 
@@ -131,6 +138,59 @@ model ArtistFollower {
 
   @@unique([artistId, userId])
   @@map("artist_followers")
+}
+
+/// Membership of a solo artist inside a band (the band is also an Artist with kind = group).
+model ArtistMember {
+  id        BigInt   @id @default(autoincrement())
+  groupId   BigInt   @map("group_id")
+  memberId  BigInt   @map("member_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  group     Artist   @relation("GroupMembers", fields: [groupId], references: [id], onDelete: Cascade)
+  member    Artist   @relation("MemberGroups", fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, memberId])
+  @@index([memberId])
+  @@map("artist_members")
+}
+
+/// A release owned by a solo artist or by a band. Songs belong to an album.
+model Album {
+  id        BigInt   @id @default(autoincrement())
+  artistId  BigInt   @map("artist_id")
+  title     String
+  coverUrl  String?  @map("cover_url")
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  artist      Artist       @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  songs       Song[]
+  contestants Contestant[]
+
+  @@index([artistId])
+  @@map("albums")
+}
+
+/// A song owned by a solo artist or by a band, and optionally by one album.
+model Song {
+  id        BigInt   @id @default(autoincrement())
+  artistId  BigInt   @map("artist_id")
+  albumId   BigInt?  @map("album_id")
+  title     String
+  coverUrl  String?  @map("cover_url")
+  metadata  Json     @default("{}")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  artist      Artist       @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  album       Album?       @relation(fields: [albumId], references: [id], onDelete: SetNull)
+  contestants Contestant[]
+
+  @@index([artistId])
+  @@index([albumId])
+  @@map("songs")
 }
 
 model PollCategory {
@@ -159,6 +219,8 @@ model Poll {
   description    String?
   status         PollStatus   @default(draft)
   type           RoundType    @default(standard)
+  voteSubject    String       @default("artist") @map("vote_subject")
+  focusArtistId  BigInt?      @map("focus_artist_id")
   config         Json         @default("{}")
   totalVotes     BigInt       @default(0) @map("total_votes")
   leaderArtistId BigInt?      @map("leader_artist_id")
@@ -170,6 +232,7 @@ model Poll {
   updatedAt      DateTime     @updatedAt @map("updated_at")
 
   category       PollCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  focusArtist    Artist?       @relation("PollFocusArtist", fields: [focusArtistId], references: [id], onDelete: SetNull)
   rounds         Round[]
   contestants    Contestant[]
   voteLedger     VoteLedger[]
@@ -210,6 +273,8 @@ model Contestant {
   pollId       BigInt       @map("poll_id")
   roundId      BigInt?      @map("round_id")
   artistId     BigInt       @map("artist_id")
+  songId       BigInt?      @map("song_id")
+  albumId      BigInt?      @map("album_id")
   votes        BigInt       @default(0)
   manualVotes  BigInt       @default(0) @map("manual_votes")
   matchGroup   Int          @default(0) @map("match_group")
@@ -222,11 +287,15 @@ model Contestant {
   poll         Poll         @relation(fields: [pollId], references: [id], onDelete: Cascade)
   round        Round?       @relation(fields: [roundId], references: [id], onDelete: Cascade)
   artist       Artist       @relation(fields: [artistId], references: [id])
+  song         Song?        @relation(fields: [songId], references: [id], onDelete: Restrict)
+  album        Album?       @relation(fields: [albumId], references: [id], onDelete: Restrict)
   voteLedger   VoteLedger[]
   voteBotCampaigns VoteBotCampaign[]
 
   @@index([pollId, roundId])
-  @@unique([pollId, roundId, artistId])
+  @@index([pollId, roundId, artistId])
+  @@index([songId])
+  @@index([albumId])
   @@map("contestants")
 }
 

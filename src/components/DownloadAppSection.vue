@@ -35,8 +35,32 @@ const appStoreBadgeSrc = computed(() =>
 
 const showPlay = showPlayStoreBadge()
 const showAppStore = showAppStoreBadge()
+const pointerX = ref(0)
+const pointerY = ref(0)
+const reduceMotion = ref(false)
+
+const parallaxStyle = computed(() => {
+  if (reduceMotion.value) return undefined
+  const x = (-pointerX.value * 28).toFixed(2)
+  const y = (-pointerY.value * 16).toFixed(2)
+  return { transform: `translate3d(${x}px, ${y}px, 0)` }
+})
+
+const onPanelPointer = (event) => {
+  if (reduceMotion.value) return
+  const rect = event.currentTarget.getBoundingClientRect()
+  if (!rect.width || !rect.height) return
+  pointerX.value = (event.clientX - rect.left) / rect.width - 0.5
+  pointerY.value = (event.clientY - rect.top) / rect.height - 0.5
+}
+
+const onPanelPointerLeave = () => {
+  pointerX.value = 0
+  pointerY.value = 0
+}
 
 onMounted(async () => {
+  reduceMotion.value = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   try {
     const payload = await getAppDownloadConfig()
     if (!payload || typeof payload !== 'object') return
@@ -67,18 +91,23 @@ onMounted(async () => {
     id="descargar-app"
     class="download-app mx-auto max-w-352 scroll-mt-28 px-4 py-5 sm:px-6 sm:py-6 lg:py-7"
   >
-    <div class="download-app__panel on-dark-media relative overflow-hidden rounded-[1.75rem] border border-white/10 sm:rounded-[2rem]">
-      <!-- Fondo limpio (anillo neon a la derecha; texto a la izquierda) -->
-      <img
-        :src="assetUrl('/app-download-bg.png')"
-        alt=""
-        class="download-app__bg pointer-events-none absolute inset-0 h-full w-full object-cover object-right"
-        aria-hidden="true"
-      />
+    <div
+      class="download-app__panel on-dark-media relative overflow-hidden rounded-[1.75rem] border border-white/10 sm:rounded-[2rem]"
+      @pointermove="onPanelPointer"
+      @pointerleave="onPanelPointerLeave"
+    >
+      <div class="download-app__parallax pointer-events-none" :style="parallaxStyle">
+        <img
+          :src="assetUrl('/app-download-bg.png')"
+          alt=""
+          class="download-app__bg absolute inset-0 h-full w-full object-cover object-right"
+          aria-hidden="true"
+        />
+        <div class="download-app__glow download-app__glow--a absolute"></div>
+        <div class="download-app__glow download-app__glow--b absolute"></div>
+        <div class="download-app__stars absolute inset-0" aria-hidden="true"></div>
+      </div>
       <div class="download-app__veil pointer-events-none absolute inset-0"></div>
-      <div class="download-app__glow download-app__glow--a pointer-events-none absolute"></div>
-      <div class="download-app__glow download-app__glow--b pointer-events-none absolute"></div>
-      <div class="download-app__stars pointer-events-none absolute inset-0" aria-hidden="true"></div>
 
       <div
         class="relative grid items-center gap-6 px-5 py-7 sm:gap-8 sm:px-8 sm:py-9 lg:grid-cols-[1.05fr_0.95fr] lg:gap-4 lg:px-10 lg:py-10"
@@ -189,6 +218,13 @@ onMounted(async () => {
   box-shadow:
     0 24px 80px rgba(88, 28, 135, 0.35),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.download-app__parallax {
+  position: absolute;
+  inset: -8%;
+  transition: transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 .download-app__bg {
@@ -366,6 +402,10 @@ onMounted(async () => {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .download-app__parallax {
+    transition: none;
+  }
+
   .download-app__bg,
   .download-app__phone,
   .download-app__phone-ring,

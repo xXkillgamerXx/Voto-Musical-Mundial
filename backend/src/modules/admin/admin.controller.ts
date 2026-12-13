@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Put, Query, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { PollStatus, Prisma, RoundType, UserRole } from '@prisma/client';
 import { randomUUID } from 'crypto';
@@ -8,6 +8,7 @@ import { diskStorage } from 'multer';
 import { basename, extname, join, resolve, sep } from 'path';
 import { normalizeSlug, pollLookupWhere } from '../../common/poll-lookup';
 import { serialize } from '../../common/serialize';
+import { contestantOptionKey, normalizeVoteSubject } from '../../common/vote-subject';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { Roles } from '../auth/roles.decorator';
@@ -43,6 +44,8 @@ const statusFor = (value: unknown) =>
   Object.values(PollStatus).includes(value as PollStatus) ? (value as PollStatus) : PollStatus.draft;
 const roundTypeFor = (value: unknown) =>
   Object.values(RoundType).includes(value as RoundType) ? (value as RoundType) : RoundType.standard;
+const artistKindFor = (value: unknown) => (value === 'group' ? 'group' : 'solo');
+const contestantInclude = { artist: true, song: true, album: true } as const;
 const allowedUploadTypes = new Set(['poll-banner', 'artist-banner', 'artist-profile', 'category-certificate', 'news-cover', 'news-image', 'news-file']);
 const allowedImageTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const allowedNewsFileTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime']);
@@ -121,6 +124,81 @@ export class AdminController {
       votesStreamLength,
       db: { polls, users, artists, comments, votes },
     };
+  }
+
+  private songProfile(body: any, title: string) {
+    const status = ['active', 'draft', 'hidden'].includes(String(body?.status || ''))
+      ? String(body.status)
+      : 'active';
+    return {
+      title,
+      coverUrl: String(body?.coverUrl || body?.image || '').trim() || null,
+      metadata: {
+        banner: String(body?.banner || '').trim(),
+        bio: String(body?.bio || '').trim(),
+        bioEn: String(body?.bioEn || '').trim(),
+        slug: String(body?.slug || '').trim(),
+        slugEn: String(body?.slugEn || '').trim(),
+        country: String(body?.country || '').trim(),
+        status,
+      },
+    };
+  }
+
+  private songInclude() {
+    return {
+      artist: { select: { id: true, name: true, kind: true, photoUrl: true, country: true } },
+      album: {
+        select: {
+          id: true,
+          title: true,
+          coverUrl: true,
+          artistId: true,
+          artist: { select: { id: true, name: true, kind: true, photoUrl: true } },
+        },
+      },
+    };
+  }
+
+  private async songAlbumLink(body: any, fallbackArtistId: bigint) {
+    if (body?.albumId === undefined) {
+      return { artistId: fallbackArtistId, albumId: undefined as bigint | null | undefined };
+    }
+    const value = String(body.albumId || '').trim();
+    if (!value) {
+      return { artistId: fallbackArtistId, albumId: null };
+    }
+    const album = await this.prisma.album.findUnique({
+      where: { id: toBigInt(value) },
+      select: { id: true, artistId: true },
+    });
+    if (!album) {
+      throw new NotFoundException('El álbum no existe.');
+    }
+    return { artistId: album.artistId, albumId: album.id };
+  }
+
+  private presentSong(song: any) {
+    const metadata = song?.metadata && typeof song.metadata === 'object' && !Array.isArray(song.metadata)
+      ? song.metadata
+      : {};
+    return {
+      ...metadata,
+      ...song,
+      image: song.coverUrl || '',
+      coverUrl: song.coverUrl || '',
+    };
+  }
+
+  private async clearArtistListCache() {
+    try {
+      const keys = await this.redis.client.keys('cache:artists*');
+      if (keys.length) {
+        await this.redis.client.del(...keys);
+      }
+    } catch {
+      // The list cache expires on its own.
+    }
   }
 
   private async publishPollState(pollId: bigint | string, payload: Record<string, unknown>) {
@@ -218,11 +296,20 @@ export class AdminController {
     const existing = await tx.contestant.findMany({
       where: { pollId, roundId: nextRound.id },
     });
-    const presentIds = new Set(existing.map((contestant) => contestant.artistId.toString()));
+    const source = await tx.contestant.findMany({
+      where: { pollId, roundId: currentRoundId },
+    });
+    const presentIds = new Set(existing.map((contestant) => contestantOptionKey(contestant)));
 
-    for (const artistId of winnerIds) {
-      const key = String(artistId);
+    for (const winnerId of winnerIds) {
+      const key = String(winnerId);
       if (presentIds.has(key)) {
+        continue;
+      }
+
+      const sourceRow = source.find((contestant) => contestantOptionKey(contestant) === key);
+      const artistId = sourceRow?.artistId || (/^\d+$/.test(key) ? toBigInt(key) : null);
+      if (!artistId) {
         continue;
       }
 
@@ -230,7 +317,9 @@ export class AdminController {
         data: {
           pollId,
           roundId: nextRound.id,
-          artistId: toBigInt(artistId),
+          artistId,
+          songId: sourceRow?.songId || null,
+          albumId: sourceRow?.albumId || null,
           votes: 0n,
           manualVotes: 0n,
           matchGroup: 0,
@@ -640,8 +729,47 @@ export class AdminController {
   }
 
   @Get('artists')
-  async artists(@Query('limit') limit = '250') {
-    return serialize(await this.prisma.artist.findMany({ take: Math.min(Number(limit) || 250, 500), orderBy: { createdAt: 'desc' } }));
+  async artists(
+    @Query('limit') limit = '250',
+    @Query('offset') offset = '0',
+    @Query('kind') kind = '',
+  ) {
+    const take = Math.min(Math.max(Number(limit) || 250, 1), 500);
+    const skip = Math.max(Number(offset) || 0, 0);
+    const kindFilter = kind === 'solo' || kind === 'group' ? kind : undefined;
+    const linkedArtist = {
+      id: true,
+      name: true,
+      photoUrl: true,
+      country: true,
+      slug: true,
+      kind: true,
+    } as const;
+    const rows = await this.prisma.artist.findMany({
+      take,
+      skip,
+      where: kindFilter ? { kind: kindFilter } : undefined,
+      orderBy: { createdAt: 'desc' },
+      include: {
+        songs: {
+          orderBy: { title: 'asc' },
+          select: { id: true, title: true, coverUrl: true },
+        },
+        memberOf: {
+          include: { group: { select: linkedArtist } },
+        },
+        groupMembers: {
+          include: { member: { select: linkedArtist } },
+          orderBy: { member: { name: 'asc' } },
+        },
+      },
+    });
+    return serialize(rows.map(({ memberOf, groupMembers, songs, ...artist }) => ({
+      ...artist,
+      songs,
+      bands: memberOf.map((row) => row.group),
+      members: groupMembers.map((row) => row.member),
+    })));
   }
 
   @Post('artists')
@@ -653,19 +781,22 @@ export class AdminController {
       bioEn: String(body?.bioEn || '').trim(),
       slugEn: slugEn || '',
     };
-    return serialize(await this.prisma.artist.create({
+    const artist = await this.prisma.artist.create({
       data: {
         name: body.name,
         slug,
         photoUrl: body.photoUrl || body.imageUrl || null,
         country: body.country || null,
         genre: body.genre || null,
+        kind: artistKindFor(body.kind),
         followersCount: toBigInt(body.followersCount || 0),
         totalVotes: toBigInt(body.totalVotes || 0),
         popularityScore: toBigInt(body.popularityScore || 0),
         metadata,
       },
-    }));
+    });
+    await this.clearArtistListCache();
+    return serialize(artist);
   }
 
   @Patch('artists/:id')
@@ -692,7 +823,8 @@ export class AdminController {
       bioEn: String(body?.bioEn ?? currentMeta.bioEn ?? '').trim(),
       slugEn: nextSlugEn || '',
     };
-    return serialize(await this.prisma.artist.update({
+    const nextKind = body.kind === undefined ? current.kind : artistKindFor(body.kind);
+    const artist = await this.prisma.artist.update({
       where: { id: toBigInt(id) },
       data: {
         name: body.name,
@@ -700,12 +832,348 @@ export class AdminController {
         photoUrl: body.photoUrl || body.imageUrl,
         country: body.country,
         genre: body.genre,
+        kind: nextKind,
         followersCount: body.followersCount === undefined ? undefined : toBigInt(body.followersCount),
         totalVotes: body.totalVotes === undefined ? undefined : toBigInt(body.totalVotes),
         popularityScore: body.popularityScore === undefined ? undefined : toBigInt(body.popularityScore),
         metadata,
       },
+    });
+
+    if (nextKind === 'solo') {
+      await this.prisma.artistMember.deleteMany({ where: { groupId: artist.id } });
+    } else {
+      await this.prisma.artistMember.deleteMany({ where: { memberId: artist.id } });
+    }
+
+    await this.clearArtistListCache();
+    return serialize(artist);
+  }
+
+  @Get('artists/:id/members')
+  async artistMembers(@Param('id') id: string) {
+    const groupId = toBigInt(id);
+    const rows = await this.prisma.artistMember.findMany({
+      where: { groupId },
+      include: {
+        member: true,
+      },
+      orderBy: { member: { name: 'asc' } },
+    });
+    return serialize(rows.map((row) => row.member));
+  }
+
+  @Put('artists/:id/members')
+  async setArtistMembers(@Param('id') id: string, @Body() body: any) {
+    const group = await this.prisma.artist.findUnique({ where: { id: toBigInt(id) } });
+    if (!group) {
+      throw new NotFoundException('El artista no existe.');
+    }
+    if (group.kind !== 'group') {
+      throw new BadRequestException('Solo una banda puede tener miembros.');
+    }
+
+    const rawMemberIds: unknown[] = Array.isArray(body?.memberIds) ? body.memberIds : [];
+    const memberIds: string[] = [...new Set(
+      rawMemberIds
+        .map((memberId) => String(memberId || '').trim())
+        .filter((memberId) => /^\d+$/.test(memberId) && memberId !== group.id.toString()),
+    )];
+    const members = memberIds.length
+      ? await this.prisma.artist.findMany({ where: { id: { in: memberIds.map((memberId) => toBigInt(memberId)) } } })
+      : [];
+
+    if (members.length !== memberIds.length) {
+      throw new BadRequestException('Hay un artista que no existe.');
+    }
+    if (members.some((member) => member.kind === 'group')) {
+      throw new BadRequestException('Una banda no puede ser miembro de otra.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.artistMember.deleteMany({ where: { groupId: group.id } });
+      if (members.length) {
+        await tx.artistMember.createMany({
+          data: members.map((member) => ({ groupId: group.id, memberId: member.id })),
+        });
+      }
+    });
+
+    await this.clearArtistListCache();
+    return serialize(members);
+  }
+
+  @Get('artists/:id/bands')
+  async artistBands(@Param('id') id: string) {
+    const rows = await this.prisma.artistMember.findMany({
+      where: { memberId: toBigInt(id) },
+      include: { group: true },
+      orderBy: { group: { name: 'asc' } },
+    });
+    return serialize(rows.map((row) => row.group));
+  }
+
+  @Put('artists/:id/bands')
+  async setArtistBands(@Param('id') id: string, @Body() body: any) {
+    const artist = await this.prisma.artist.findUnique({ where: { id: toBigInt(id) } });
+    if (!artist) {
+      throw new NotFoundException('El artista no existe.');
+    }
+    if (artist.kind === 'group') {
+      throw new BadRequestException('Una banda se vincula desde sus músicos.');
+    }
+
+    const rawBandIds: unknown[] = Array.isArray(body?.bandIds) ? body.bandIds : [];
+    const bandIds: string[] = [...new Set(
+      rawBandIds
+        .map((bandId) => String(bandId || '').trim())
+        .filter((bandId) => /^\d+$/.test(bandId)),
+    )];
+    const bands = bandIds.length
+      ? await this.prisma.artist.findMany({
+        where: { id: { in: bandIds.map((bandId) => toBigInt(bandId)) }, kind: 'group' },
+      })
+      : [];
+    if (bands.length !== bandIds.length) {
+      throw new BadRequestException('Hay una banda que no existe.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.artistMember.deleteMany({ where: { memberId: artist.id } });
+      if (bands.length) {
+        await tx.artistMember.createMany({
+          data: bands.map((band) => ({ groupId: band.id, memberId: artist.id })),
+        });
+      }
+    });
+
+    await this.clearArtistListCache();
+    return serialize(bands);
+  }
+
+  @Get('artists/:id/songs')
+  async artistSongs(@Param('id') id: string) {
+    const artist = await this.prisma.artist.findUnique({ where: { id: toBigInt(id) }, select: { id: true } });
+    if (!artist) {
+      throw new NotFoundException('El artista no existe.');
+    }
+    return serialize(await this.prisma.song.findMany({
+      where: { artistId: artist.id },
+      orderBy: { title: 'asc' },
+      include: this.songInclude(),
     }));
+  }
+
+  @Post('artists/:id/songs')
+  async createArtistSong(@Param('id') id: string, @Body() body: any) {
+    const artist = await this.prisma.artist.findUnique({ where: { id: toBigInt(id) } });
+    if (!artist) {
+      throw new NotFoundException('El artista no existe.');
+    }
+    const title = String(body?.title || '').trim();
+    if (!title) {
+      throw new BadRequestException('La canción necesita un título.');
+    }
+    const link = await this.songAlbumLink(body, artist.id);
+    const song = await this.prisma.song.create({
+      data: {
+        artistId: link.artistId,
+        ...(link.albumId ? { albumId: link.albumId } : {}),
+        ...this.songProfile(body, title),
+      },
+      include: this.songInclude(),
+    });
+    return serialize(this.presentSong(song));
+  }
+
+  @Get('songs/:id')
+  async song(@Param('id') id: string) {
+    const song = await this.prisma.song.findUnique({
+      where: { id: toBigInt(id) },
+      include: this.songInclude(),
+    });
+    if (!song) {
+      throw new NotFoundException('La canción no existe.');
+    }
+    return serialize(this.presentSong(song));
+  }
+
+  @Get('songs')
+  async songs(@Query('limit') limit = '20', @Query('offset') offset = '0') {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 500);
+    const skip = Math.max(Number(offset) || 0, 0);
+    return serialize(await this.prisma.song.findMany({
+      take,
+      skip,
+      orderBy: { title: 'asc' },
+      include: this.songInclude(),
+    }));
+  }
+
+  @Patch('songs/:id')
+  async updateSong(@Param('id') id: string, @Body() body: any) {
+    const current = await this.prisma.song.findUnique({ where: { id: toBigInt(id) } });
+    if (!current) {
+      throw new NotFoundException('La canción no existe.');
+    }
+    const title = body?.title === undefined ? current.title : String(body.title || '').trim();
+    if (!title) {
+      throw new BadRequestException('La canción necesita un título.');
+    }
+    let artistId = current.artistId;
+    let albumId = current.albumId;
+    if (body?.albumId !== undefined) {
+      const link = await this.songAlbumLink(body, artistId);
+      artistId = link.artistId;
+      albumId = link.albumId ?? null;
+    } else if (body?.artistId !== undefined && String(body.artistId || '').trim()) {
+      const owner = await this.prisma.artist.findUnique({ where: { id: toBigInt(body.artistId) }, select: { id: true } });
+      if (!owner) {
+        throw new NotFoundException('El artista no existe.');
+      }
+      artistId = owner.id;
+      if (albumId) {
+        const album = await this.prisma.album.findUnique({ where: { id: albumId }, select: { artistId: true } });
+        if (album && album.artistId !== artistId) albumId = null;
+      }
+    }
+    const song = await this.prisma.song.update({
+      where: { id: current.id },
+      data: {
+        artistId,
+        albumId,
+        ...this.songProfile(body, title),
+      },
+      include: this.songInclude(),
+    });
+    return serialize(this.presentSong(song));
+  }
+
+  @Delete('songs/:id')
+  async deleteSong(@Param('id') id: string) {
+    const song = await this.prisma.song.findUnique({ where: { id: toBigInt(id) } });
+    if (!song) {
+      throw new NotFoundException('La canción no existe.');
+    }
+    const used = await this.prisma.contestant.count({ where: { songId: song.id } });
+    if (used) {
+      throw new BadRequestException('Esa canción ya está en una votación.');
+    }
+    await this.prisma.song.delete({ where: { id: song.id } });
+    return { ok: true };
+  }
+
+  @Get('artists/:id/albums')
+  async artistAlbums(@Param('id') id: string) {
+    const artist = await this.prisma.artist.findUnique({ where: { id: toBigInt(id) }, select: { id: true } });
+    if (!artist) {
+      throw new NotFoundException('El artista no existe.');
+    }
+    const rows = await this.prisma.album.findMany({
+      where: { artistId: artist.id },
+      orderBy: { title: 'asc' },
+      include: { artist: { select: { id: true, name: true, kind: true, photoUrl: true } } },
+    });
+    return serialize(rows.map((album) => this.presentSong(album)));
+  }
+
+  @Post('artists/:id/albums')
+  async createArtistAlbum(@Param('id') id: string, @Body() body: any) {
+    const artist = await this.prisma.artist.findUnique({ where: { id: toBigInt(id) } });
+    if (!artist) {
+      throw new NotFoundException('El artista no existe.');
+    }
+    const title = String(body?.title || '').trim();
+    if (!title) {
+      throw new BadRequestException('El álbum necesita un título.');
+    }
+    const album = await this.prisma.album.create({
+      data: {
+        artistId: artist.id,
+        ...this.songProfile(body, title),
+      },
+      include: {
+        artist: { select: { id: true, name: true, kind: true, photoUrl: true, country: true } },
+        songs: { orderBy: { title: 'asc' }, select: { id: true, title: true, coverUrl: true, artistId: true } },
+      },
+    });
+    return serialize(this.presentSong(album));
+  }
+
+  @Get('albums/:id')
+  async album(@Param('id') id: string) {
+    const album = await this.prisma.album.findUnique({
+      where: { id: toBigInt(id) },
+      include: {
+        artist: { select: { id: true, name: true, kind: true, photoUrl: true, country: true } },
+        songs: { orderBy: { title: 'asc' }, select: { id: true, title: true, coverUrl: true, artistId: true } },
+      },
+    });
+    if (!album) {
+      throw new NotFoundException('El álbum no existe.');
+    }
+    return serialize(this.presentSong(album));
+  }
+
+  @Get('albums')
+  async albums(@Query('limit') limit = '20', @Query('offset') offset = '0') {
+    const take = Math.min(Math.max(Number(limit) || 20, 1), 500);
+    const skip = Math.max(Number(offset) || 0, 0);
+    const rows = await this.prisma.album.findMany({
+      take,
+      skip,
+      orderBy: { title: 'asc' },
+      include: { artist: { select: { id: true, name: true, kind: true, photoUrl: true, country: true } } },
+    });
+    return serialize(rows.map((album) => this.presentSong(album)));
+  }
+
+  @Patch('albums/:id')
+  async updateAlbum(@Param('id') id: string, @Body() body: any) {
+    const current = await this.prisma.album.findUnique({ where: { id: toBigInt(id) } });
+    if (!current) {
+      throw new NotFoundException('El álbum no existe.');
+    }
+    const title = body?.title === undefined ? current.title : String(body.title || '').trim();
+    if (!title) {
+      throw new BadRequestException('El álbum necesita un título.');
+    }
+    let artistId = current.artistId;
+    if (body?.artistId !== undefined && String(body.artistId || '').trim()) {
+      const owner = await this.prisma.artist.findUnique({ where: { id: toBigInt(body.artistId) }, select: { id: true } });
+      if (!owner) {
+        throw new NotFoundException('El artista no existe.');
+      }
+      artistId = owner.id;
+    }
+    const album = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.album.update({
+        where: { id: current.id },
+        data: {
+          artistId,
+          ...this.songProfile(body, title),
+        },
+        include: {
+          artist: { select: { id: true, name: true, kind: true, photoUrl: true, country: true } },
+          songs: { orderBy: { title: 'asc' }, select: { id: true, title: true, coverUrl: true, artistId: true } },
+        },
+      });
+      if (artistId !== current.artistId) {
+        await tx.song.updateMany({ where: { albumId: current.id }, data: { artistId } });
+      }
+      return updated;
+    });
+    return serialize(this.presentSong(album));
+  }
+
+  @Delete('albums/:id')
+  async deleteAlbum(@Param('id') id: string) {
+    const album = await this.prisma.album.findUnique({ where: { id: toBigInt(id) } });
+    if (!album) {
+      throw new NotFoundException('El álbum no existe.');
+    }
+    await this.prisma.album.delete({ where: { id: album.id } });
+    return { ok: true };
   }
 
   @Delete('artists/:id')
@@ -778,7 +1246,7 @@ export class AdminController {
     return serialize(await this.prisma.poll.findMany({
       take: Math.min(Number(limit) || 100, 500),
       orderBy: { createdAt: 'desc' },
-      include: { category: true, rounds: { orderBy: { createdAt: 'asc' } }, contestants: { include: { artist: true } } },
+      include: { category: true, rounds: { orderBy: { createdAt: 'asc' } }, contestants: { include: contestantInclude } },
     }));
   }
 
@@ -825,6 +1293,11 @@ export class AdminController {
           ? rawCommentsMode
           : 'open';
 
+      const voteSubject = normalizeVoteSubject(body?.voteSubject);
+      const focusArtistId = voteSubject === 'song' && body?.focusArtistId
+        ? toBigInt(body.focusArtistId)
+        : null;
+
       const config = {
         ...(body && typeof body === 'object' ? body : {}),
         titleEn: String(body?.titleEn || '').trim(),
@@ -832,6 +1305,8 @@ export class AdminController {
         bodyEn: String(body?.bodyEn || '').trim(),
         slugEn: slugEn || '',
         commentsMode,
+        voteSubject,
+        focusArtistId: focusArtistId ? focusArtistId.toString() : '',
       };
       return serialize(await this.prisma.poll.create({
         data: {
@@ -841,6 +1316,8 @@ export class AdminController {
           description: body.description || null,
           status: statusFor(body.status),
           type: roundTypeFor(body.type),
+          voteSubject,
+          focusArtistId,
           config,
           startsAt: toDate(body.startsAt || body.startAt),
           endsAt: toDate(body.endsAt || body.endAt),
@@ -891,6 +1368,15 @@ export class AdminController {
         ? rawCommentsMode
         : 'open';
 
+    const nextSubject = body?.voteSubject !== undefined
+      ? normalizeVoteSubject(body.voteSubject)
+      : normalizeVoteSubject(current.voteSubject);
+    const nextFocus = nextSubject !== 'song'
+      ? null
+      : body?.focusArtistId !== undefined
+        ? (body.focusArtistId ? toBigInt(body.focusArtistId) : null)
+        : current.focusArtistId;
+
     const nextConfig = {
       ...currentConfig,
       ...(body && typeof body === 'object' ? body : {}),
@@ -899,6 +1385,8 @@ export class AdminController {
       bodyEn: String(body?.bodyEn ?? currentConfig.bodyEn ?? '').trim(),
       slugEn: nextSlugEn || '',
       commentsMode,
+      voteSubject: nextSubject,
+      focusArtistId: nextFocus ? nextFocus.toString() : '',
     };
 
     const poll = await this.prisma.poll.update({
@@ -910,6 +1398,8 @@ export class AdminController {
         description: body.description,
         status: body.status ? statusFor(body.status) : undefined,
         type: body.type ? roundTypeFor(body.type) : undefined,
+        voteSubject: nextSubject,
+        focusArtistId: nextFocus,
         config: nextConfig,
         startsAt: body.startsAt || body.startAt ? toDate(body.startsAt || body.startAt) : undefined,
         endsAt: body.endsAt || body.endAt ? toDate(body.endsAt || body.endAt) : undefined,
@@ -942,11 +1432,66 @@ export class AdminController {
 
   @Post('polls/:pollId/contestants')
   async createContestant(@Param('pollId') pollId: string, @Body() body: any) {
+    const poll = await this.prisma.poll.findUnique({ where: { id: toBigInt(pollId) } });
+    if (!poll) {
+      throw new NotFoundException('La votacion no existe.');
+    }
+
+    const roundId = body.roundId ? toBigInt(body.roundId) : null;
+    let artistId: bigint;
+    let songId: bigint | null = null;
+    let albumId: bigint | null = null;
+
+    if (body.albumId) {
+      const album = await this.prisma.album.findUnique({ where: { id: toBigInt(body.albumId) } });
+      if (!album) {
+        throw new NotFoundException('El álbum no existe.');
+      }
+      artistId = album.artistId;
+      albumId = album.id;
+      const duplicate = await this.prisma.contestant.findFirst({
+        where: { pollId: poll.id, roundId, albumId },
+      });
+      if (duplicate) {
+        throw new ConflictException('Ese álbum ya está en la ronda.');
+      }
+    } else if (body.songId) {
+      const song = await this.prisma.song.findUnique({ where: { id: toBigInt(body.songId) } });
+      if (!song) {
+        throw new NotFoundException('La canción no existe.');
+      }
+      artistId = song.artistId;
+      songId = song.id;
+      const duplicate = await this.prisma.contestant.findFirst({
+        where: { pollId: poll.id, roundId, songId },
+      });
+      if (duplicate) {
+        throw new ConflictException('Esa canción ya está en la ronda.');
+      }
+    } else {
+      if (!body.artistId) {
+        throw new BadRequestException('Falta el artista.');
+      }
+      const artist = await this.prisma.artist.findUnique({ where: { id: toBigInt(body.artistId) } });
+      if (!artist) {
+        throw new NotFoundException('El artista no existe.');
+      }
+      artistId = artist.id;
+      const duplicate = await this.prisma.contestant.findFirst({
+        where: { pollId: poll.id, roundId, artistId, songId: null, albumId: null },
+      });
+      if (duplicate) {
+        throw new ConflictException('Ese artista ya está en la ronda.');
+      }
+    }
+
     return serialize(await this.prisma.contestant.create({
       data: {
-        pollId: toBigInt(pollId),
-        roundId: body.roundId ? toBigInt(body.roundId) : null,
-        artistId: toBigInt(body.artistId),
+        pollId: poll.id,
+        roundId,
+        artistId,
+        songId,
+        albumId,
         votes: toBigInt(body.votes || 0),
         manualVotes: toBigInt(body.manualVotes || 0),
         matchGroup: Number(body.matchGroup || 0),
@@ -954,7 +1499,7 @@ export class AdminController {
         order: Number(body.order || 0),
         metadata: body,
       },
-      include: { artist: true },
+      include: contestantInclude,
     }));
   }
 
@@ -970,7 +1515,7 @@ export class AdminController {
         order: body.order === undefined ? undefined : Number(body.order || 0),
         metadata: body.metadata || body,
       },
-      include: { artist: true },
+      include: contestantInclude,
     }));
   }
 
@@ -982,7 +1527,7 @@ export class AdminController {
 
   @Get('polls/:pollId/rounds')
   async rounds(@Param('pollId') pollId: string) {
-    return serialize(await this.prisma.round.findMany({ where: { pollId: toBigInt(pollId) }, orderBy: { createdAt: 'asc' }, include: { contestants: { include: { artist: true } } } }));
+    return serialize(await this.prisma.round.findMany({ where: { pollId: toBigInt(pollId) }, orderBy: { createdAt: 'asc' }, include: { contestants: { include: contestantInclude } } }));
   }
 
   @Post('polls/:pollId/rounds')
@@ -1100,7 +1645,7 @@ export class AdminController {
         votes: BigInt(nextVotes),
         manualVotes: BigInt(nextManual),
       },
-      include: { artist: true },
+      include: contestantInclude,
     });
 
     await this.prisma.poll.update({
@@ -1167,7 +1712,12 @@ export class AdminController {
 
     await this.prisma.$transaction(async (tx) => {
       for (const contestant of contestants) {
-        const winnerIndex = winnerIds.indexOf(contestant.artistId.toString());
+        const winnerIndex = winnerIds.findIndex((winnerId) => {
+          const key = String(winnerId);
+          return key === contestantOptionKey(contestant)
+            || key === contestant.artistId.toString()
+            || key === contestant.id.toString();
+        });
         const metadata = {
           ...((contestant.metadata as Record<string, unknown>) || {}),
           isWinner: winnerIndex >= 0,

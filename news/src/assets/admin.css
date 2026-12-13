@@ -3357,3 +3357,22 @@ html[data-theme='dark'] .na-chip.draft {
     grid-template-columns: 1fr;
   }
 }
+
+.na-sources-list {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.na-sources-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 720px) {
+  .na-sources-row {
+    grid-template-columns: 1fr;
+  }
+}

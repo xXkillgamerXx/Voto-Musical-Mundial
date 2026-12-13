@@ -135,6 +135,11 @@ export type NewsSeoInput = {
   author?: string
   authorUrl?: string
   authorImage?: string
+  authorDescription?: string
+  authorJobTitle?: string
+  authorSameAs?: string[]
+  citations?: string[]
+  organizationSameAs?: string[]
   keywords?: string[]
   sections?: string[]
   categoryName?: string
@@ -145,7 +150,6 @@ export type NewsSeoInput = {
   videos?: string[]
   imageCaption?: string
   exactTitle?: boolean
-  authorSameAs?: string[]
 }
 
 export const applyNewsSeo = (input: NewsSeoInput) => {
@@ -239,6 +243,11 @@ export const applyNewsSeo = (input: NewsSeoInput) => {
           author: input.author,
           authorUrl: input.authorUrl,
           authorImage: input.authorImage ? absoluteUrl(input.authorImage) : '',
+          authorDescription: input.authorDescription,
+          authorJobTitle: input.authorJobTitle,
+          authorSameAs: input.authorSameAs,
+          citations: input.citations,
+          organizationSameAs: input.organizationSameAs,
           keywords: input.keywords,
           sections: input.sections,
           categoryName: input.categoryName,
@@ -252,9 +261,11 @@ export const applyNewsSeo = (input: NewsSeoInput) => {
             origin: window.location.origin,
             url,
             name: clip(input.author || input.title, 200),
-            description: clip(input.description || description, SCHEMA_DESC_MAX),
+            description: clip(input.authorDescription || input.description || description, SCHEMA_DESC_MAX),
             image,
             sameAs: input.authorSameAs,
+            jobTitle: input.authorJobTitle,
+            organizationSameAs: input.organizationSameAs,
           })
         : null,
   )

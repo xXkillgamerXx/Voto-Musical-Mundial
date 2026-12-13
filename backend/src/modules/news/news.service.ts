@@ -32,6 +32,7 @@ import {
   sitePageBySlug,
   sitePageHref,
 } from './news-site-pages';
+import { DEFAULT_ORG_SAME_AS } from './news-schema';
 
 type NewsActor = { id: bigint; role?: string };
 type NewsAttachment = { url: string; type: string; name: string };
@@ -241,6 +242,17 @@ type AuthorSocials = {
   items?: AuthorSocialItem[];
 };
 
+type ArticleSource = {
+  label: string;
+  url: string;
+};
+
+type SiteSettings = {
+  organizationSameAs: string[];
+  /** Site-wide kill switch for article comments. */
+  commentsEnabled: boolean;
+};
+
 const AUTHOR_SOCIAL_KEYS: Array<'x' | 'instagram' | 'tiktok' | 'youtube' | 'facebook' | 'linkedin'> = [
   'x',
   'instagram',
@@ -307,6 +319,53 @@ const parseAuthorSocials = (raw?: string | null): AuthorSocials => {
     return normalizeAuthorSocials(JSON.parse(text));
   } catch {
     return {};
+  }
+};
+
+const authorSameAsUrls = (profile?: {
+  website?: string;
+  socials?: AuthorSocials | null;
+} | null) => {
+  const urls: string[] = [];
+  const push = (raw?: string) => {
+    const clean = sanitizeSocialUrl(raw);
+    if (clean && !urls.includes(clean)) urls.push(clean);
+  };
+  if (!profile) return urls;
+  push(profile.website);
+  for (const key of AUTHOR_SOCIAL_KEYS) push(profile.socials?.[key]);
+  for (const item of profile.socials?.items || []) push(item.url);
+  return urls;
+};
+
+const clipPlain = (value?: string | null, max = 300) =>
+  String(value || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+
+const normalizeArticleSources = (input?: unknown): ArticleSource[] => {
+  if (!Array.isArray(input)) return [];
+  const out: ArticleSource[] = [];
+  for (const entry of input.slice(0, 40)) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Record<string, unknown>;
+    const url = sanitizeSocialUrl(rec.url);
+    if (!url) continue;
+    const label = String(rec.label || '').trim().slice(0, 160) || url;
+    out.push({ label, url });
+  }
+  return out;
+};
+
+const parseArticleSources = (raw?: string | null): ArticleSource[] => {
+  const text = String(raw || '').trim();
+  if (!text) return [];
+  try {
+    return normalizeArticleSources(JSON.parse(text));
+  } catch {
+    return [];
   }
 };
 
@@ -545,11 +604,18 @@ export class NewsService {
       postId: post.ID,
       postName: post.post_name,
     });
+    const sources = parseArticleSources(await this.getMeta(locale, post.ID, '_vmm_sources'));
     return {
       ...card,
       authorBio: author?.bio || '',
+      authorShortBio: author?.shortBio || clipPlain(author?.bio, 300),
+      authorJobTitle: author?.jobTitle || '',
+      authorSameAs: author?.sameAs || [],
+      authorWebsite: author?.website || '',
+      authorSocials: author?.socials || {},
       authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
       authorPostCount: author?.postCount || 0,
+      sources,
       content,
       videos: youtubeVideoIds(post.post_content || ''),
       tags: (tags.get(post.ID) || []).map((item) => ({ slug: item.slug, name: item.name })),
@@ -702,7 +768,10 @@ export class NewsService {
     );
 
     const ids = rows.map((row) => Number(row.ID)).filter((id) => id > 0);
-    const metaByUser = new Map<number, { bio: string; photo: string; site: string; socials: AuthorSocials }>();
+    const metaByUser = new Map<
+      number,
+      { bio: string; shortBio: string; jobTitle: string; photo: string; site: string; socials: AuthorSocials }
+    >();
     if (ids.length) {
       try {
         const metas = await this.mysql.query<{ user_id: number; meta_key: string; meta_value: string }>(
@@ -710,12 +779,21 @@ export class NewsService {
           `SELECT user_id, meta_key, meta_value
            FROM wpgn_usermeta
            WHERE user_id IN (${ids.map(() => '?').join(',')})
-             AND meta_key IN ('description', 'vmm_avatar', 'vmm_website', 'vmm_socials')`,
+             AND meta_key IN ('description', 'vmm_short_bio', 'vmm_job_title', 'vmm_avatar', 'vmm_website', 'vmm_socials')`,
           ids,
         );
         for (const meta of metas) {
-          const current = metaByUser.get(Number(meta.user_id)) || { bio: '', photo: '', site: '', socials: {} };
+          const current = metaByUser.get(Number(meta.user_id)) || {
+            bio: '',
+            shortBio: '',
+            jobTitle: '',
+            photo: '',
+            site: '',
+            socials: {},
+          };
           if (meta.meta_key === 'description') current.bio = String(meta.meta_value || '');
+          if (meta.meta_key === 'vmm_short_bio') current.shortBio = String(meta.meta_value || '');
+          if (meta.meta_key === 'vmm_job_title') current.jobTitle = String(meta.meta_value || '');
           if (meta.meta_key === 'vmm_avatar') current.photo = String(meta.meta_value || '');
           if (meta.meta_key === 'vmm_website') current.site = String(meta.meta_value || '');
           if (meta.meta_key === 'vmm_socials') current.socials = parseAuthorSocials(meta.meta_value);
@@ -729,7 +807,15 @@ export class NewsService {
     return rows.map((row) => {
       const linked = String(row.user_url || '').startsWith('vmm:');
       const slug = row.user_nicename || row.user_login;
-      const meta = metaByUser.get(Number(row.ID)) || { bio: '', photo: '', site: '', socials: {} };
+      const meta = metaByUser.get(Number(row.ID)) || {
+        bio: '',
+        shortBio: '',
+        jobTitle: '',
+        photo: '',
+        site: '',
+        socials: {},
+      };
+      const website = linked ? meta.site : String(row.user_url || '');
       return {
         id: String(row.ID),
         name: row.display_name || row.user_login,
@@ -737,9 +823,12 @@ export class NewsService {
         login: row.user_login,
         slug,
         bio: meta.bio,
+        shortBio: meta.shortBio || clipPlain(meta.bio, 300),
+        jobTitle: meta.jobTitle,
         photoUrl: meta.photo || gravatarUrl(row.user_email),
-        website: linked ? meta.site : String(row.user_url || ''),
+        website,
         socials: meta.socials,
+        sameAs: authorSameAsUrls({ website, socials: meta.socials }),
         linkedUserId: linked ? String(row.user_url).slice(4) : '',
         postCount: Number(row.posts || 0),
         href: authorPublicHref(locale, slug),
@@ -766,6 +855,8 @@ export class NewsService {
       locale?: string;
       name?: string;
       bio?: string;
+      shortBio?: string;
+      jobTitle?: string;
       website?: string;
       photoUrl?: string;
       socials?: Record<string, unknown> | null;
@@ -869,6 +960,12 @@ export class NewsService {
       }
     }
     if (body.bio != null) await this.setUserMeta(locale, userId, 'description', String(body.bio).slice(0, 2000));
+    if (body.shortBio != null) {
+      await this.setUserMeta(locale, userId, 'vmm_short_bio', clipPlain(body.shortBio, 300));
+    }
+    if (body.jobTitle != null) {
+      await this.setUserMeta(locale, userId, 'vmm_job_title', String(body.jobTitle || '').trim().slice(0, 120));
+    }
     if (body.photoUrl != null) {
       await this.setUserMeta(locale, userId, 'vmm_avatar', String(body.photoUrl || '').trim().slice(0, 500));
     }
@@ -903,6 +1000,8 @@ export class NewsService {
     locale?: string;
     name?: string;
     bio?: string;
+    shortBio?: string;
+    jobTitle?: string;
     website?: string;
     photoUrl?: string;
     socials?: Record<string, unknown> | null;
@@ -1005,6 +1104,8 @@ export class NewsService {
       locale: targetLocale,
       name,
       bio: profile?.bio || '',
+      shortBio: profile?.shortBio || '',
+      jobTitle: profile?.jobTitle || '',
       website: profile?.website || '',
       photoUrl: profile?.photoUrl && !/gravatar\.com/i.test(profile.photoUrl) ? profile.photoUrl : '',
       socials: profile?.socials || {},
@@ -1166,6 +1267,7 @@ export class NewsService {
       categoryIds: (cats.get(post.ID) || []).map((item) => String(item.term_id || item.slug)),
       tags: (tags.get(post.ID) || []).map((item) => item.name),
       attachments: await this.attachmentsFor(locale, post.ID),
+      sources: parseArticleSources(await this.getMeta(locale, post.ID, '_vmm_sources')),
       altSlug: alternate?.slug || '',
       altPostId: alternate?.id || '',
       altHref: alternate?.href || '',
@@ -1750,16 +1852,29 @@ export class NewsService {
     return normalizeNewsCommentsMode(rows[0]?.comment_status);
   }
 
+  /** Per-post mode, overridden by the global site kill switch. */
+  private async effectiveCommentsMode(locale: NewsLocale, postId: number): Promise<NewsCommentsMode> {
+    const settings = await this.getSiteSettings(locale);
+    if (settings.commentsEnabled === false) return 'disabled';
+    return this.getPostCommentsMode(locale, postId);
+  }
+
   async listComments(slug: string, localeValue?: string, actor?: { id: bigint } | null) {
     const locale = this.mysql.locale(localeValue);
     const postId = await this.requirePublishedId(locale, slug);
-    const commentsMode = await this.getPostCommentsMode(locale, postId);
+    const commentsMode = await this.effectiveCommentsMode(locale, postId);
+    const settings = await this.getSiteSettings(locale);
     if (commentsMode === 'disabled') {
-      return serialize({ items: [], commentsMode });
+      return serialize({
+        items: [],
+        commentsMode,
+        commentsEnabled: settings.commentsEnabled !== false,
+      });
     }
     return serialize({
       items: await this.commentsFor(locale, postId, actor?.id ? String(actor.id) : ''),
       commentsMode,
+      commentsEnabled: settings.commentsEnabled !== false,
     });
   }
 
@@ -2002,6 +2117,91 @@ export class NewsService {
     return serialize({ items: cleaned.sort((a, b) => a.sort - b.sort) });
   }
 
+  private defaultSiteSettings(): SiteSettings {
+    return { organizationSameAs: [...DEFAULT_ORG_SAME_AS], commentsEnabled: true };
+  }
+
+  private async ensureSiteSettingsTable(locale: NewsLocale) {
+    await this.mysql.exec(
+      locale,
+      `CREATE TABLE IF NOT EXISTS vmm_site_settings (
+        id TINYINT NOT NULL PRIMARY KEY,
+        settings_json LONGTEXT NOT NULL,
+        updated_at DATETIME NOT NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+    );
+  }
+
+  async getSiteSettings(localeValue?: string): Promise<SiteSettings> {
+    const locale = this.mysql.locale(localeValue || 'en');
+    try {
+      await this.ensureSiteSettingsTable(locale);
+      const rows = await this.mysql.query<{ settings_json: string }>(
+        locale,
+        `SELECT settings_json FROM vmm_site_settings WHERE id = 1 LIMIT 1`,
+      );
+      if (!rows[0]?.settings_json) return this.defaultSiteSettings();
+      const parsed = JSON.parse(rows[0].settings_json) as Partial<SiteSettings>;
+      const links = Array.isArray(parsed.organizationSameAs)
+        ? parsed.organizationSameAs.map((item) => sanitizeSocialUrl(item)).filter(Boolean)
+        : [];
+      return {
+        organizationSameAs: links.length ? [...new Set(links)] : [...DEFAULT_ORG_SAME_AS],
+        commentsEnabled: parsed.commentsEnabled !== false,
+      };
+    } catch {
+      return this.defaultSiteSettings();
+    }
+  }
+
+  async adminGetSiteSettings(localeValue?: string) {
+    return serialize(await this.getSiteSettings(localeValue));
+  }
+
+  async adminSaveSiteSettings(
+    localeValue: string | undefined,
+    body?: { organizationSameAs?: string[]; commentsEnabled?: boolean },
+  ) {
+    const locale = this.mysql.locale(localeValue || 'en');
+    await this.ensureSiteSettingsTable(locale);
+    const current = await this.getSiteSettings(locale);
+    const links =
+      body?.organizationSameAs !== undefined
+        ? (Array.isArray(body.organizationSameAs) ? body.organizationSameAs : [])
+            .map((item) => sanitizeSocialUrl(item))
+            .filter(Boolean)
+        : current.organizationSameAs;
+    const unique = [...new Set(links)];
+    if (!unique.length) throw new BadRequestException('Agrega al menos una URL en sameAs de la organización.');
+    const settings: SiteSettings = {
+      organizationSameAs: unique,
+      commentsEnabled:
+        body?.commentsEnabled !== undefined ? body.commentsEnabled !== false : current.commentsEnabled !== false,
+    };
+    await this.mysql.exec(
+      locale,
+      `INSERT INTO vmm_site_settings (id, settings_json, updated_at)
+       VALUES (1, ?, ?)
+       ON DUPLICATE KEY UPDATE settings_json = VALUES(settings_json), updated_at = VALUES(updated_at)`,
+      [JSON.stringify(settings), this.wpStamp(new Date())],
+    );
+    // Keep EN/ES settings in sync when both DBs exist.
+    const other: NewsLocale = locale === 'en' ? 'es' : 'en';
+    try {
+      await this.ensureSiteSettingsTable(other);
+      await this.mysql.exec(
+        other,
+        `INSERT INTO vmm_site_settings (id, settings_json, updated_at)
+         VALUES (1, ?, ?)
+         ON DUPLICATE KEY UPDATE settings_json = VALUES(settings_json), updated_at = VALUES(updated_at)`,
+        [JSON.stringify(settings), this.wpStamp(new Date())],
+      );
+    } catch (error) {
+      this.logger.warn(`site settings sync(${other}) failed: ${error instanceof Error ? error.message : error}`);
+    }
+    return serialize(settings);
+  }
+
   async voteComment(
     slug: string,
     commentId: string,
@@ -2046,6 +2246,123 @@ export class NewsService {
       id: String(id),
       score: Number(scoreRows[0]?.score || 0),
       myVote: vote,
+    });
+  }
+
+  async adminListAllComments(
+    localeValue?: string,
+    statusFilter?: string,
+    qValue?: string,
+    pageValue = 1,
+    limitValue = 40,
+  ) {
+    const locale = this.mysql.locale(localeValue);
+    await this.ensureCommentsTable(locale);
+    const limit = Math.min(100, Math.max(1, Math.floor(Number(limitValue) || 40)));
+    const page = Math.max(1, Math.floor(Number(pageValue) || 1));
+    const filter = String(statusFilter || 'all').trim().toLowerCase();
+    const onlyStatus = filter === 'pending' || filter === 'approved' || filter === 'rejected';
+    const q = String(qValue || '').trim().slice(0, 120);
+    const where: string[] = ['1=1'];
+    const params: unknown[] = [];
+    if (onlyStatus) {
+      where.push(`COALESCE(c.status, 'approved') = ?`);
+      params.push(filter);
+    }
+    if (q) {
+      where.push(
+        `(c.body LIKE ? OR c.author_name LIKE ? OR c.author_username LIKE ? OR p.post_title LIKE ? OR p.post_name LIKE ?)`,
+      );
+      const like = `%${q.replace(/[%_]/g, '')}%`;
+      params.push(like, like, like, like, like);
+    }
+    const whereSql = where.join(' AND ');
+    const [settings, countRows, totalRows, rows] = await Promise.all([
+      this.getSiteSettings(locale),
+      this.mysql.query<{ status: string | null; total: number | string }>(
+        locale,
+        `SELECT COALESCE(c.status, 'approved') AS status, COUNT(*) AS total
+         FROM vmm_comments c
+         GROUP BY COALESCE(c.status, 'approved')`,
+      ),
+      this.mysql.query<{ total: number | string }>(
+        locale,
+        `SELECT COUNT(*) AS total
+         FROM vmm_comments c
+         LEFT JOIN wpgn_posts p ON p.ID = c.post_id
+         WHERE ${whereSql}`,
+        params,
+      ),
+      this.mysql.query<{
+        id: number;
+        post_id: number;
+        parent_id: number | null;
+        user_id: string | null;
+        author_name: string | null;
+        author_username: string | null;
+        author_photo: string | null;
+        body: string | null;
+        gif: string | object | null;
+        status: string | null;
+        created_at: Date | string;
+        post_title: string | null;
+        post_name: string | null;
+      }>(
+        locale,
+        `SELECT c.id, c.post_id, c.parent_id, c.user_id, c.author_name, c.author_username, c.author_photo,
+                c.body, c.gif, c.status, c.created_at, p.post_title, p.post_name
+         FROM vmm_comments c
+         LEFT JOIN wpgn_posts p ON p.ID = c.post_id
+         WHERE ${whereSql}
+         ORDER BY c.created_at DESC, c.id DESC
+         LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
+        params,
+      ),
+    ]);
+    const counts = { all: 0, pending: 0, approved: 0, rejected: 0 };
+    for (const row of countRows) {
+      const key = normalizeNewsCommentStatus(row.status);
+      const n = Number(row.total || 0);
+      counts[key] += n;
+      counts.all += n;
+    }
+    const total = Number(totalRows[0]?.total || 0);
+    const parseGif = (value: string | object | null) => {
+      if (!value) return null;
+      if (typeof value === 'object') return value;
+      try {
+        return JSON.parse(String(value));
+      } catch {
+        return null;
+      }
+    };
+    const items = rows.map((row) => {
+      const slug = String(row.post_name || '').trim();
+      return {
+        id: String(row.id),
+        postId: String(row.post_id),
+        parentId: row.parent_id ? String(row.parent_id) : null,
+        authorName: row.author_name || 'Usuario',
+        authorUsername: row.author_username || '',
+        authorPhotoUrl: row.author_photo || '',
+        body: row.body || '',
+        gif: parseGif(row.gif),
+        status: normalizeNewsCommentStatus(row.status),
+        createdAt: row.created_at,
+        postTitle: String(row.post_title || '').trim() || `Nota #${row.post_id}`,
+        postSlug: slug,
+        postHref: slug ? publicHref(locale, slug) : '',
+        adminCommentsHref: `/es/admin/noticias/${locale === 'en' ? 'en/' : ''}${row.post_id}/comentarios`,
+      };
+    });
+    return serialize({
+      items,
+      counts,
+      total,
+      page,
+      limit,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      commentsEnabled: settings.commentsEnabled !== false,
     });
   }
 
@@ -2212,7 +2529,7 @@ export class NewsService {
   ) {
     const locale = this.mysql.locale(localeValue);
     const postId = await this.requirePublishedId(locale, slug);
-    const commentsMode = await this.getPostCommentsMode(locale, postId);
+    const commentsMode = await this.effectiveCommentsMode(locale, postId);
     if (commentsMode === 'disabled') {
       throw new BadRequestException(
         locale === 'en'
@@ -2685,6 +3002,10 @@ export class NewsService {
     await this.setCategories(locale, id, body.categoryIds || []);
     if (Array.isArray(body.tags)) await this.setTags(locale, id, body.tags);
     if (Array.isArray(body.attachments)) await this.setAttachments(locale, id, body.attachments);
+    if (body.sources !== undefined) {
+      const sources = normalizeArticleSources(body.sources);
+      await this.setMeta(locale, id, '_vmm_sources', sources.length ? JSON.stringify(sources) : '');
+    }
     await this.setCover(locale, id, body.coverUrl, body.coverCaption, coverAlt);
     await this.setMeta(locale, id, '_vmm_featured', body.featured ? '1' : '');
     if (!postId && actorId) await this.setMeta(locale, id, '_vmm_created_by', String(actorId));
@@ -2815,13 +3136,21 @@ export class NewsService {
     const alternate = await this.alternateFor(locale, post);
     const author = post.author_nicename ? await this.authorProfile(locale, post.author_nicename) : null;
     const dek = String(post.post_excerpt || '').trim();
+    const commentsMode = await this.effectiveCommentsMode(locale, post.ID);
     return serialize({
       ...card,
+      commentsMode,
       // Listas/SEO pueden usar excerpt con fallback; el h2 de artículo solo si hay dek manual.
       dek,
       authorBio: author?.bio || '',
+      authorShortBio: author?.shortBio || clipPlain(author?.bio, 300),
+      authorJobTitle: author?.jobTitle || '',
+      authorSameAs: author?.sameAs || [],
+      authorWebsite: author?.website || '',
+      authorSocials: author?.socials || {},
       authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
       authorPostCount: author?.postCount || 0,
+      sources: parseArticleSources(await this.getMeta(locale, post.ID, '_vmm_sources')),
       content: await this.expandRelatedInHtml(
         locale,
         ensureImageAlts(
@@ -4138,6 +4467,8 @@ export class NewsService {
     const user = rows[0];
     if (!user) return null;
     let bio = '';
+    let shortBio = '';
+    let jobTitle = '';
     let photoUrl = '';
     let extraSite = '';
     let socials: AuthorSocials = {};
@@ -4145,11 +4476,13 @@ export class NewsService {
     try {
       const metas = await this.mysql.query<{ meta_key: string; meta_value: string }>(
         locale,
-        `SELECT meta_key, meta_value FROM wpgn_usermeta WHERE user_id = ? AND meta_key IN ('description', 'vmm_avatar', 'vmm_website', 'vmm_socials')`,
+        `SELECT meta_key, meta_value FROM wpgn_usermeta WHERE user_id = ? AND meta_key IN ('description', 'vmm_short_bio', 'vmm_job_title', 'vmm_avatar', 'vmm_website', 'vmm_socials')`,
         [user.ID],
       );
       for (const row of metas) {
         if (row.meta_key === 'description') bio = String(row.meta_value || '').trim();
+        if (row.meta_key === 'vmm_short_bio') shortBio = String(row.meta_value || '').trim();
+        if (row.meta_key === 'vmm_job_title') jobTitle = String(row.meta_value || '').trim();
         if (row.meta_key === 'vmm_avatar') photoUrl = String(row.meta_value || '').trim();
         if (row.meta_key === 'vmm_website') extraSite = String(row.meta_value || '').trim();
         if (row.meta_key === 'vmm_socials') socials = parseAuthorSocials(row.meta_value);
@@ -4169,16 +4502,21 @@ export class NewsService {
     }
     const linked = String(user.user_url || '').startsWith('vmm:');
     const website = linked ? extraSite : String(user.user_url || '').trim();
-    return {
+    const profile = {
       id: Number(user.ID),
       slug: user.user_nicename || key,
       name: user.display_name || user.user_nicename || key,
       bio,
+      shortBio: shortBio || clipPlain(bio, 300),
+      jobTitle,
       photoUrl: photoUrl || gravatarUrl(user.user_email),
       website,
       socials,
+      sameAs: [] as string[],
       postCount,
     };
+    profile.sameAs = authorSameAsUrls(profile);
+    return profile;
   }
 
   private async withAuthors<

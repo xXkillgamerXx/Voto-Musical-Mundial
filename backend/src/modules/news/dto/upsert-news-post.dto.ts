@@ -91,6 +91,10 @@ export class UpsertNewsPostDto {
   attachments?: Array<{ url?: string; type?: string; name?: string }>;
 
   @IsOptional()
+  @IsArray()
+  sources?: Array<{ label?: string; url?: string }>;
+
+  @IsOptional()
   @IsString()
   altSlug?: string;
 

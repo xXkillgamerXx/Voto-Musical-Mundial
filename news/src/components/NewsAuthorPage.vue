@@ -95,6 +95,7 @@ async function load(reset = true) {
         locale: loc.value,
         title: `${author.value.name}, ${t(loc.value, 'authorAt')}`,
         description:
+          (author.value as { shortBio?: string }).shortBio ||
           author.value.bio ||
           (loc.value === 'es'
             ? `${author.value.name} escribe en Music Mundial.`
@@ -105,7 +106,11 @@ async function load(reset = true) {
         author: author.value.name,
         authorUrl: author.value.href,
         authorImage: author.value.photoUrl,
-        authorSameAs: socialLinks.value.map((item) => item.href),
+        authorDescription: (author.value as { shortBio?: string }).shortBio || author.value.bio || '',
+        authorJobTitle: (author.value as { jobTitle?: string }).jobTitle || '',
+        authorSameAs: Array.isArray((author.value as { sameAs?: string[] }).sameAs)
+          ? (author.value as { sameAs: string[] }).sameAs
+          : socialLinks.value.map((item) => item.href),
         hreflangEn: authorPath('en', author.value.slug || props.slug),
         hreflangEs: authorPath('es', author.value.slug || props.slug),
       })

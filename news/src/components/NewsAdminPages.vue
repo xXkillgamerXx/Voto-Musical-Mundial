@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { getAdminNewsPage, getAdminNewsPages, updateAdminNewsPage } from '../../../src/services/api/adminApi'
+import {
+  getAdminNewsPage,
+  getAdminNewsPages,
+  getAdminNewsSiteSettings,
+  saveAdminNewsSiteSettings,
+  updateAdminNewsPage,
+} from '../../../src/services/api/adminApi'
 import NewsRichEditor from './NewsRichEditor.vue'
 
 type PageRow = {
@@ -22,8 +28,50 @@ const saving = ref(false)
 const errorMessage = ref('')
 const notice = ref('')
 const form = ref({ title: '', content: '', status: 'publish', href: '', slug: '' })
+const orgSameAs = ref<string[]>([])
+const orgSameAsDraft = ref('')
+const savingOrg = ref(false)
+const orgNotice = ref('')
+const orgError = ref('')
 
 const selected = computed(() => items.value.find((item) => item.key === selectedKey.value) || null)
+
+const loadOrgSameAs = async () => {
+  orgError.value = ''
+  try {
+    const settings = await getAdminNewsSiteSettings('en')
+    orgSameAs.value = Array.isArray(settings?.organizationSameAs) ? settings.organizationSameAs : []
+  } catch (error) {
+    orgError.value = error instanceof Error ? error.message : 'No se pudo cargar Organization.sameAs.'
+    orgSameAs.value = []
+  }
+}
+
+const addOrgSameAs = () => {
+  const url = String(orgSameAsDraft.value || '').trim()
+  if (!/^https?:\/\//i.test(url)) {
+    orgError.value = 'La URL debe empezar con http:// o https://'
+    return
+  }
+  if (!orgSameAs.value.includes(url)) orgSameAs.value = [...orgSameAs.value, url]
+  orgSameAsDraft.value = ''
+  orgError.value = ''
+}
+
+const saveOrgSameAs = async () => {
+  savingOrg.value = true
+  orgError.value = ''
+  orgNotice.value = ''
+  try {
+    const saved = await saveAdminNewsSiteSettings({ organizationSameAs: orgSameAs.value }, 'en')
+    orgSameAs.value = Array.isArray(saved?.organizationSameAs) ? saved.organizationSameAs : orgSameAs.value
+    orgNotice.value = 'Organization.sameAs guardado.'
+  } catch (error) {
+    orgError.value = error instanceof Error ? error.message : 'No se pudo guardar Organization.sameAs.'
+  } finally {
+    savingOrg.value = false
+  }
+}
 
 const formatDate = (value?: string | null) => {
   if (!value) return ''
@@ -130,11 +178,40 @@ const save = async () => {
   }
 }
 
-onMounted(loadList)
+onMounted(() => {
+  void loadList()
+  void loadOrgSameAs()
+})
 </script>
 
 <template>
   <section class="na-pages">
+    <article class="na-card na-form" style="margin-bottom: 18px">
+      <span class="kicker">Organization.sameAs (SEO)</span>
+      <p class="na-help">
+        Perfiles oficiales de Music Mundial en el JSON-LD Organization de todas las páginas (Google, YouTube, TikTok, redes).
+      </p>
+      <p v-if="orgError" class="na-error">{{ orgError }}</p>
+      <p v-if="orgNotice" class="na-ok">{{ orgNotice }}</p>
+      <ul class="na-social-list" style="margin: 12px 0">
+        <li v-for="(url, index) in orgSameAs" :key="`${url}-${index}`" class="na-social-row">
+          <div class="na-social-copy">
+            <b>{{ url }}</b>
+          </div>
+          <div class="na-social-btns">
+            <button class="na-btn danger" type="button" @click="orgSameAs.splice(index, 1)">Quitar</button>
+          </div>
+        </li>
+      </ul>
+      <div class="na-sources-row">
+        <input v-model="orgSameAsDraft" type="url" maxlength="300" placeholder="https://profile.google.com/@musicmundial" />
+        <button class="na-btn" type="button" @click="addOrgSameAs">Agregar</button>
+        <button class="na-btn solid" type="button" :disabled="savingOrg" @click="saveOrgSameAs">
+          {{ savingOrg ? 'Guardando…' : 'Guardar sameAs' }}
+        </button>
+      </div>
+    </article>
+
     <div class="na-lang-tabs" role="tablist" aria-label="Idioma de páginas">
       <button
         type="button"

@@ -791,13 +791,29 @@ const setBlock = (tag: string) => {
 const addLink = async () => {
   const saved = captureSelection()
   const current = document.queryCommandValue('createLink')
-  const url = await ask('URL del enlace', current || 'https://', { type: 'url', placeholder: 'https://' })
+  const url = await ask('URL del enlace (misma pestaña, sin nofollow)', current || 'https://', {
+    type: 'url',
+    placeholder: 'https://',
+  })
   if (!url) {
     restoreSelection(saved)
     return
   }
   restoreSelection(saved)
   run('createLink', url)
+  // Editorial sources: open in the same tab and do not add nofollow by default.
+  const root = editor.value
+  if (!root) return
+  root.querySelectorAll('a[href]').forEach((node) => {
+    const anchor = node as HTMLAnchorElement
+    if (anchor.getAttribute('href') !== url && !anchor.href.endsWith(url.replace(/^https?:\/\//i, ''))) return
+    anchor.removeAttribute('target')
+    const rel = String(anchor.getAttribute('rel') || '')
+      .split(/\s+/)
+      .filter((token) => token && !/^nofollow$/i.test(token))
+    if (rel.length) anchor.setAttribute('rel', rel.join(' '))
+    else anchor.removeAttribute('rel')
+  })
 }
 
 const addQuote = async () => {

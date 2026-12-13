@@ -20,6 +20,11 @@ export type ArticleHead = {
   hreflangEs?: string;
 };
 
+export type ArticleSourceLink = {
+  label: string;
+  url: string;
+};
+
 export type ArticleBody = {
   locale: 'es' | 'en';
   title: string;
@@ -39,6 +44,7 @@ export type ArticleBody = {
   homeHref?: string;
   bodyHtml: string;
   videos?: string[];
+  sources?: ArticleSourceLink[];
   editId?: string;
 };
 
@@ -173,6 +179,13 @@ export const renderArticleBody = (body: ArticleBody) => {
     .filter(Boolean)
     .join('\n          ');
   const content = withYoutubeEmbeds(body);
+  const sources = Array.isArray(body.sources) ? body.sources.filter((item) => item?.url) : [];
+  const sourcesHeading = body.locale === 'es' ? 'Fuentes' : 'Sources';
+  const sourcesHtml = sources.length
+    ? `<section class="mm-sources"><h2>${sourcesHeading}</h2><ul>${sources
+        .map((item) => `<li><a href="${item.url}">${item.label || item.url}</a></li>`)
+        .join('')}</ul></section>`
+    : '';
   const editId = String(body.editId || '').replace(/\D/g, '');
   const editHref = `/es/admin/noticias/${body.locale === 'en' ? 'en/' : ''}${editId}`;
   const editLabel = body.locale === 'es' ? 'Editar en el admin' : 'Edit in admin';
@@ -251,6 +264,7 @@ export const renderArticleBody = (body: ArticleBody) => {
           }
           <div class="article-body">
             ${content}
+            ${sourcesHtml}
           </div>
         </article>
       </div>

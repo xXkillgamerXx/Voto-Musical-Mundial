@@ -199,7 +199,7 @@ export type NewsPage =
   | {
       name: 'admin'
       locale: 'es' | 'en'
-      section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'reports' | 'users' | 'api-keys' | 'charts' | 'media' | 'post-form' | 'post-comments'
+      section?: 'dashboard' | 'posts' | 'categories' | 'authors' | 'tags' | 'forum' | 'pages' | 'comments' | 'reports' | 'users' | 'api-keys' | 'charts' | 'media' | 'post-form' | 'post-comments'
       postId?: string
       newsLocale?: 'es' | 'en'
     }
@@ -334,6 +334,9 @@ export const parseNewsPage = (pathname = window.location.pathname): NewsPage => 
   if (path === '/admin/etiquetas') return { name: 'admin', locale, section: 'tags' }
   if (path === '/admin/foro') return { name: 'admin', locale, section: 'forum' }
   if (path === '/admin/paginas') return { name: 'admin', locale, section: 'pages' }
+  if (path === '/admin/comentarios' || path === '/admin/comments') {
+    return { name: 'admin', locale, section: 'comments' }
+  }
   if (path === '/admin/reportes') return { name: 'admin', locale, section: 'reports' }
   if (path === '/admin/multimedia' || path === '/admin/media') return { name: 'admin', locale, section: 'media' }
   if (path === '/admin/usuarios') return { name: 'admin', locale, section: 'users' }

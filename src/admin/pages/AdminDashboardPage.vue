@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import AdminArtistFormView from '../components/AdminArtistFormView.vue'
 import AdminArtistsView from '../components/AdminArtistsView.vue'
+import AdminSongFormView from '../components/AdminSongFormView.vue'
 import AdminCommentsView from '../components/AdminCommentsView.vue'
 import AdminCommentsGlobalActionsView from '../components/AdminCommentsGlobalActionsView.vue'
 import AdminCommentsPollView from '../components/AdminCommentsPollView.vue'
@@ -56,6 +57,11 @@ const isNewsCreateView = computed(() => currentPath === '/admin/noticias/crear')
 const isNewsEditView = computed(() => currentPath.startsWith('/admin/noticias/editar/'))
 const newsEditId = computed(() => currentPath.replace('/admin/noticias/editar/', ''))
 const isArtistsView = computed(() => currentPath === '/admin/artistas')
+const isSongCreateView = computed(() => currentPath === '/admin/canciones/crear')
+const isSongEditView = computed(() => currentPath.startsWith('/admin/canciones/editar/'))
+const songEditId = computed(() => currentPath.replace('/admin/canciones/editar/', ''))
+const isAlbumEditView = computed(() => currentPath.startsWith('/admin/albumes/editar/'))
+const albumEditId = computed(() => currentPath.replace('/admin/albumes/editar/', ''))
 const isArtistCreateView = computed(() => currentPath === '/admin/artistas/crear')
 const isArtistEditView = computed(() => currentPath.startsWith('/admin/artistas/editar/'))
 const artistEditId = computed(() => currentPath.replace('/admin/artistas/editar/', ''))
@@ -110,7 +116,23 @@ const pageTitle = computed(() => {
     return 'Votaciones'
   }
 
+  if (isSongEditView.value) {
+    return 'Editar canción'
+  }
+
+  if (isAlbumEditView.value) {
+    return 'Editar álbum'
+  }
+
+  if (isSongCreateView.value) {
+    return 'Crear canción'
+  }
+
   if (isArtistCreateView.value) {
+    const tipo = new URLSearchParams(window.location.search).get('tipo')
+    if (tipo === 'banda') return 'Crear banda'
+    if (tipo === 'album') return 'Crear álbum'
+    if (tipo === 'cancion') return 'Crear canción'
     return 'Crear artista'
   }
 
@@ -264,7 +286,9 @@ const navItems = [
 ]
 
 const isActiveItem = (item) =>
-  currentPath === item.href || (item.href !== '/admin' && currentPath.startsWith(`${item.href}/`))
+  currentPath === item.href
+  || (item.href !== '/admin' && currentPath.startsWith(`${item.href}/`))
+  || (item.href === '/admin/artistas' && (currentPath.startsWith('/admin/canciones') || currentPath.startsWith('/admin/albumes')))
 
 const handleAvatarError = () => {
   avatarImageFailed.value = true
@@ -407,27 +431,44 @@ onUnmounted(() => {
           class="mt-6 flex-1 space-y-1.5 overflow-y-auto overscroll-contain pr-1"
           :aria-label="$t('admin.page.navigation')"
         >
-          <a
-            v-for="item in navItems"
-            :key="item.label"
-            :href="withAppBase(item.href)"
-            class="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-black transition sm:px-4 sm:py-3"
-            :class="
-              isActiveItem(item)
-                ? 'bg-fuchsia-400/15 text-white ring-1 ring-fuchsia-300/30'
-                : 'text-slate-400 hover:bg-white/8 hover:text-white'
-            "
-            @click="closeMobileNav"
-          >
-            <i class="w-5 shrink-0 text-center" :class="item.icon" aria-hidden="true"></i>
-            <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
-            <span
-              v-if="navBadge(item)"
-              class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-black text-white"
+          <template v-for="item in navItems" :key="item.label">
+            <a
+              :href="withAppBase(item.href)"
+              class="flex items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-black transition sm:px-4 sm:py-3"
+              :class="
+                isActiveItem(item)
+                  ? 'bg-fuchsia-400/15 text-white ring-1 ring-fuchsia-300/30'
+                  : 'text-slate-400 hover:bg-white/8 hover:text-white'
+              "
+              @click="closeMobileNav"
             >
-              {{ navBadge(item) }}
-            </span>
-          </a>
+              <i class="w-5 shrink-0 text-center" :class="item.icon" aria-hidden="true"></i>
+              <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
+              <span
+                v-if="navBadge(item)"
+                class="shrink-0 rounded-full bg-red-500 px-2 py-0.5 text-[10px] font-black text-white"
+              >
+                {{ navBadge(item) }}
+              </span>
+            </a>
+            <div v-if="item.children?.length" class="ml-5 space-y-1 border-l border-white/10 pl-2">
+              <a
+                v-for="child in item.children"
+                :key="child.href"
+                :href="withAppBase(child.href)"
+                class="flex items-center gap-3 rounded-2xl px-3 py-2 text-sm font-black transition"
+                :class="
+                  isActiveItem(child)
+                    ? 'bg-fuchsia-400/15 text-white ring-1 ring-fuchsia-300/30'
+                    : 'text-slate-400 hover:bg-white/8 hover:text-white'
+                "
+                @click="closeMobileNav"
+              >
+                <i class="w-4 shrink-0 text-center text-xs" :class="child.icon" aria-hidden="true"></i>
+                <span class="min-w-0 flex-1 truncate">{{ child.label }}</span>
+              </a>
+            </div>
+          </template>
         </nav>
 
         <div class="mt-4 shrink-0 rounded-3xl border border-white/10 bg-white/5 p-3">
@@ -549,6 +590,9 @@ onUnmounted(() => {
             v-else-if="isArtistEditView"
             :artist-id="artistEditId"
           />
+          <AdminArtistFormView v-else-if="isSongCreateView" />
+          <AdminArtistFormView v-else-if="isSongEditView" :song-id="songEditId" />
+          <AdminArtistFormView v-else-if="isAlbumEditView" :album-id="albumEditId" />
           <AdminArtistsView v-else-if="isArtistsView" />
           <AdminNewsPostFormView
             v-else-if="isNewsCreateView"

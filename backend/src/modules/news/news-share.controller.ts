@@ -174,6 +174,11 @@ export class NewsShareController {
     const categories = Array.isArray(article?.categories) ? article.categories : [];
     const category = preferredSection(categories);
     const tags = Array.isArray(article?.tags) ? article.tags : [];
+    const sources = Array.isArray(article?.sources) ? article.sources : [];
+    const authorSameAs = Array.isArray(article?.authorSameAs)
+      ? article.authorSameAs.map((item: string) => String(item || '').trim()).filter((item: string) => /^https?:\/\//i.test(item))
+      : [];
+    const siteSettings = await this.news.getSiteSettings(locale);
     const jsonLd = JSON.stringify(
       buildNewsArticleGraph({
         locale,
@@ -187,6 +192,16 @@ export class NewsShareController {
         author,
         authorUrl: authorHref,
         authorImage,
+        authorDescription: clip(
+          stripHtml(article?.authorShortBio || article?.authorBio || ''),
+          300,
+        ),
+        authorJobTitle: stripHtml(article?.authorJobTitle || ''),
+        authorSameAs,
+        citations: sources
+          .map((item: { url?: string }) => String(item?.url || '').trim())
+          .filter((item: string) => /^https?:\/\//i.test(item)),
+        organizationSameAs: siteSettings.organizationSameAs,
         keywords: tags.map((item: { slug?: string; name?: string }) => item.name || item.slug || ''),
         sections: categories.map((item: { name?: string }) => String(item.name || '')),
         categoryName: String(category?.name || article?.category || ''),
@@ -242,6 +257,12 @@ export class NewsShareController {
             homeHref: locale === 'es' ? '/es' : '/',
             bodyHtml: ensureImageAlts(rssBodyHtml(String(article?.content || '')), titleRaw),
             videos,
+            sources: sources
+              .map((item: { label?: string; url?: string }) => ({
+                label: escapeHtml(stripHtml(item?.label || item?.url || '')),
+                url: escapeHtml(String(item?.url || '').trim()),
+              }))
+              .filter((item: { label: string; url: string }) => item.url),
             editId: String(article?.id || '').replace(/\D/g, ''),
           },
         )
@@ -298,18 +319,27 @@ export class NewsShareController {
       DESC_MAX,
     );
     const imageRaw = this.absoluteUrl(String(author.photoUrl || author.items?.[0]?.coverUrl || ''), origin);
+    const authorSameAs = Array.isArray((author as { sameAs?: string[] }).sameAs)
+      ? (author as { sameAs: string[] }).sameAs
+      : [
+          ...Object.values((author as { socials?: Record<string, string> }).socials || {}),
+          (author as { website?: string }).website || '',
+        ].filter((v) => /^https?:\/\//i.test(String(v || '')));
+    const siteSettings = await this.news.getSiteSettings(locale);
     const jsonLd = JSON.stringify(
       buildAuthorProfileGraph({
         locale,
         origin,
         url,
         name,
-        description: descriptionRaw,
+        description: clip(
+          stripHtml((author as { shortBio?: string }).shortBio || author.bio || descriptionRaw),
+          300,
+        ),
         image: imageRaw,
-        sameAs: [
-          ...Object.values((author as { socials?: Record<string, string> }).socials || {}),
-          (author as { website?: string }).website || '',
-        ].filter((v) => /^https?:\/\//i.test(String(v || ''))),
+        sameAs: authorSameAs,
+        jobTitle: stripHtml((author as { jobTitle?: string }).jobTitle || ''),
+        organizationSameAs: siteSettings.organizationSameAs,
       }),
     ).replace(/</g, '\\u003c');
     const pageTitle = escapeHtml(`${name}, Author at ${SITE_NAME}`);

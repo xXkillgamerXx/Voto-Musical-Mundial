@@ -142,6 +142,18 @@ async function load() {
       author: post.value.authorName,
       authorUrl: post.value.authorHref,
       authorImage: post.value.authorPhotoUrl,
+      authorDescription: (post.value as { authorShortBio?: string; authorBio?: string }).authorShortBio
+        || (post.value as { authorBio?: string }).authorBio
+        || '',
+      authorJobTitle: (post.value as { authorJobTitle?: string }).authorJobTitle || '',
+      authorSameAs: Array.isArray((post.value as { authorSameAs?: string[] }).authorSameAs)
+        ? (post.value as { authorSameAs: string[] }).authorSameAs
+        : [],
+      citations: Array.isArray((post.value as { sources?: Array<{ url?: string }> }).sources)
+        ? (post.value as { sources: Array<{ url?: string }> }).sources
+            .map((item) => String(item?.url || '').trim())
+            .filter(Boolean)
+        : [],
       keywords: (post.value.tags || []).map((item) => item.slug || item.name),
       sections: (post.value.categories || []).map((item) => item.name),
       categoryName: crumbCategory.value.name,
@@ -306,6 +318,17 @@ watch(bodyHtml, async () => {
           </div>
         </aside>
         <div class="article-body" v-html="bodyHtml"></div>
+        <section
+          v-if="Array.isArray((post as any).sources) && (post as any).sources.length"
+          class="mm-sources"
+        >
+          <h2>{{ loc === 'es' ? 'Fuentes' : 'Sources' }}</h2>
+          <ul>
+            <li v-for="(source, index) in (post as any).sources" :key="`${source.url}-${index}`">
+              <a :href="source.url">{{ source.label || source.url }}</a>
+            </li>
+          </ul>
+        </section>
         <div v-if="post.tags?.length" class="article-post-tags">
           <a v-for="tag in post.tags" :key="tag.slug || tag.name" :href="tagHref(loc, tag.slug || tag.name)">#{{ tag.name.replace(/^#/, '') }}</a>
         </div>

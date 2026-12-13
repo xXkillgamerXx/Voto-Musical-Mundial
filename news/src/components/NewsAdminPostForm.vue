@@ -88,6 +88,7 @@ const form = ref({
   wpAuthorId: '',
   tags: [] as string[],
   attachments: [] as Attachment[],
+  sources: [] as Array<{ label: string; url: string }>,
 })
 const categories = ref<Category[]>([])
 const tagOptions = ref<Array<{ slug: string; name: string }>>([])
@@ -138,6 +139,7 @@ const formFingerprint = () =>
     categoryIds: form.value.categoryIds,
     tags: form.value.tags,
     attachments: form.value.attachments,
+    sources: form.value.sources,
     wpAuthorId: form.value.wpAuthorId,
   })
 
@@ -497,6 +499,12 @@ const load = async () => {
         wpAuthorId: post.wpAuthorId ? String(post.wpAuthorId) : '',
         tags: Array.isArray(post.tags) ? post.tags.map((item: string) => String(item)) : [],
         attachments: Array.isArray(post.attachments) ? post.attachments : [],
+        sources: Array.isArray(post.sources)
+          ? post.sources.map((item: { label?: string; url?: string }) => ({
+              label: String(item?.label || ''),
+              url: String(item?.url || ''),
+            }))
+          : [],
       }
       loading.value = false
       await nextTick()
@@ -801,6 +809,9 @@ const save = async () => {
     categoryIds: form.value.categoryIds || [],
     tags: form.value.tags || [],
     attachments: form.value.attachments || [],
+    sources: (form.value.sources || [])
+      .map((item) => ({ label: String(item.label || '').trim(), url: String(item.url || '').trim() }))
+      .filter((item) => item.url),
     authorUserId: selectedAuthor.value?.linkedUserId || undefined,
     wpAuthorId: form.value.wpAuthorId ? Number(form.value.wpAuthorId) : undefined,
   }
@@ -1089,6 +1100,27 @@ onUnmounted(() => {
               @change="uploadAttachment"
             />
           </label>
+        </article>
+
+        <article class="na-card">
+          <span class="kicker">Fuentes (Sources)</span>
+          <p class="na-help">
+            Enlaces editoriales al final de la nota y como <code>citation</code> en el JSON-LD. Misma pestaña, sin nofollow.
+          </p>
+          <div class="na-sources-list">
+            <div v-for="(source, index) in form.sources" :key="index" class="na-sources-row">
+              <input v-model="source.label" type="text" maxlength="160" placeholder="Etiqueta (ej. Billboard)" />
+              <input v-model="source.url" type="url" maxlength="300" placeholder="https://" />
+              <button class="na-btn danger" type="button" @click="form.sources.splice(index, 1)">Quitar</button>
+            </div>
+          </div>
+          <button
+            class="na-btn"
+            type="button"
+            @click="form.sources.push({ label: '', url: '' })"
+          >
+            + Agregar fuente
+          </button>
         </article>
 
         <article class="na-card">

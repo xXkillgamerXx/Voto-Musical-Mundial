@@ -87,6 +87,8 @@ export class NewsAdminController {
       locale?: string;
       name?: string;
       bio?: string;
+      shortBio?: string;
+      jobTitle?: string;
       website?: string;
       photoUrl?: string;
       socials?: Record<string, unknown> | null;
@@ -106,6 +108,8 @@ export class NewsAdminController {
       locale?: string;
       name?: string;
       bio?: string;
+      shortBio?: string;
+      jobTitle?: string;
       website?: string;
       photoUrl?: string;
       socials?: Record<string, unknown> | null;
@@ -204,6 +208,19 @@ export class NewsAdminController {
   removeCategory(@CurrentUser() user: NewsActor, @Param('id') id: string) {
     this.assertFullAdmin(user);
     return this.news.removeCategory(id);
+  }
+
+  @Get('comments')
+  allComments(
+    @CurrentUser() user: NewsActor,
+    @Query('locale') locale?: string,
+    @Query('status') status?: string,
+    @Query('q') q?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminListAllComments(locale, status, q, Number(page || 1), Number(limit || 40));
   }
 
   @Get('posts/:id/comments')
@@ -383,6 +400,22 @@ export class NewsAdminController {
     @Query('locale') locale?: string,
   ) {
     return this.news.remove(id, locale, user);
+  }
+
+  @Get('site-settings')
+  getSiteSettings(@CurrentUser() user: NewsActor, @Query('locale') locale?: string) {
+    this.assertFullAdmin(user);
+    return this.news.adminGetSiteSettings(locale);
+  }
+
+  @Put('site-settings')
+  saveSiteSettings(
+    @CurrentUser() user: NewsActor,
+    @Query('locale') locale?: string,
+    @Body() body?: { organizationSameAs?: string[]; commentsEnabled?: boolean },
+  ) {
+    this.assertFullAdmin(user);
+    return this.news.adminSaveSiteSettings(locale, body || {});
   }
 
   @Get('pages')

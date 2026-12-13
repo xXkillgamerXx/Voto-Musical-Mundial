@@ -870,16 +870,31 @@ const listenRounds = () => {
         type: round.type === 'versus' ? 'versus' : 'list',
         endAt: round.endsAt || round.config?.endAt || round.config?.endsAt || '',
         winnerIds: round.config?.winnerIds || [],
-        contestants: (round.contestants || []).map((contestant) => ({
-          ...(contestant.metadata || {}),
-          ...contestant,
-          id: String(contestant.id),
-          artistId: String(contestant.artistId),
-          matchGroup: Number(contestant.matchGroup || contestant.metadata?.matchGroup || 0),
-          matchOrder: Number(contestant.matchOrder || contestant.metadata?.matchOrder || 0),
-          order: Number(contestant.order || contestant.metadata?.order || 0),
-          totalVotes: Number(contestant.totalVotes ?? Number(contestant.votes || 0) + Number(contestant.manualVotes || 0)),
-        })),
+        contestants: (round.contestants || []).map((contestant) => {
+          const songId = contestant.songId ? String(contestant.songId) : ''
+          const song = contestant.song
+          const artist = song
+            ? {
+                ...(contestant.artist || {}),
+                name: song.title,
+                photoUrl: song.coverUrl || contestant.artist?.photoUrl,
+                group: contestant.artist?.name || '',
+                fandom: contestant.artist?.name || '',
+              }
+            : contestant.artist
+          return {
+            ...(contestant.metadata || {}),
+            ...contestant,
+            id: String(contestant.id),
+            songId,
+            artist,
+            artistId: songId ? `song:${songId}` : String(contestant.artistId),
+            matchGroup: Number(contestant.matchGroup || contestant.metadata?.matchGroup || 0),
+            matchOrder: Number(contestant.matchOrder || contestant.metadata?.matchOrder || 0),
+            order: Number(contestant.order || contestant.metadata?.order || 0),
+            totalVotes: Number(contestant.totalVotes ?? Number(contestant.votes || 0) + Number(contestant.manualVotes || 0)),
+          }
+        }),
       }))
 
       if (!selectedRoundId.value || !rounds.value.some((round) => round.id === selectedRoundId.value)) {

@@ -96,10 +96,47 @@ export const deleteAdminUpload = (type, filename) =>
     method: 'DELETE',
   })
 
-export const getAdminArtists = (limit = 250) => adminRequest(`/artists?limit=${limit}`)
+export const getAdminArtists = (limit = 250, offset = 0, kind = '') => {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  })
+  if (kind) params.set('kind', kind)
+  return adminRequest(`/artists?${params.toString()}`)
+}
 export const createAdminArtist = (body) => adminRequest('/artists', { method: 'POST', body })
 export const updateAdminArtist = (id, body) => adminRequest(`/artists/${encodeURIComponent(id)}`, { method: 'PATCH', body })
 export const deleteAdminArtist = (id) => adminRequest(`/artists/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export const getAdminArtistMembers = (artistId) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/members`)
+export const setAdminArtistMembers = (artistId, memberIds) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/members`, { method: 'PUT', body: { memberIds } })
+export const getAdminArtistBands = (artistId) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/bands`)
+export const setAdminArtistBands = (artistId, bandIds) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/bands`, { method: 'PUT', body: { bandIds } })
+export const getAdminArtistSongs = (artistId) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/songs`)
+export const getAdminSongs = (limit = 500, offset = 0) =>
+  adminRequest(`/songs?limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`)
+export const getAdminSong = (id) => adminRequest(`/songs/${encodeURIComponent(id)}`)
+export const updateAdminSong = (id, body) =>
+  adminRequest(`/songs/${encodeURIComponent(id)}`, { method: 'PATCH', body })
+export const createAdminArtistSong = (artistId, body) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/songs`, { method: 'POST', body })
+export const deleteAdminArtistSong = (songId) =>
+  adminRequest(`/songs/${encodeURIComponent(songId)}`, { method: 'DELETE' })
+export const getAdminArtistAlbums = (artistId) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/albums`)
+export const getAdminAlbums = (limit = 500, offset = 0) =>
+  adminRequest(`/albums?limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`)
+export const getAdminAlbum = (id) => adminRequest(`/albums/${encodeURIComponent(id)}`)
+export const updateAdminAlbum = (id, body) =>
+  adminRequest(`/albums/${encodeURIComponent(id)}`, { method: 'PATCH', body })
+export const createAdminArtistAlbum = (artistId, body) =>
+  adminRequest(`/artists/${encodeURIComponent(artistId)}/albums`, { method: 'POST', body })
+export const deleteAdminAlbum = (albumId) =>
+  adminRequest(`/albums/${encodeURIComponent(albumId)}`, { method: 'DELETE' })
 
 export const getAdminPollCategories = () => adminRequest('/poll-categories')
 export const createAdminPollCategory = (body) => adminRequest('/poll-categories', { method: 'POST', body })
@@ -360,6 +397,14 @@ export const listAdminNewsMedia = ({
   return adminRequest(`/news/media?${params.toString()}`)
 }
 
+export const getAdminNewsSiteSettings = (locale = 'en') =>
+  adminRequest(`/news/site-settings?locale=${encodeURIComponent(locale)}`)
+export const saveAdminNewsSiteSettings = (body, locale = 'en') =>
+  adminRequest(`/news/site-settings?locale=${encodeURIComponent(locale)}`, {
+    method: 'PUT',
+    body,
+  })
+
 export const getAdminNewsAuthors = (locale = 'es', q = '') => {
   const params = new URLSearchParams({ locale })
   if (q) params.set('q', q)
@@ -383,6 +428,22 @@ export const getAdminNewsTags = (locale = 'es', q = '') => {
   const params = new URLSearchParams({ locale })
   if (q) params.set('q', q)
   return adminRequest(`/news/tags?${params.toString()}`)
+}
+export const getAdminNewsAllComments = ({
+  locale = 'es',
+  status = 'all',
+  q = '',
+  page = 1,
+  limit = 40,
+} = {}) => {
+  const params = new URLSearchParams({
+    locale,
+    page: String(page),
+    limit: String(limit),
+  })
+  if (status && status !== 'all') params.set('status', status)
+  if (q) params.set('q', q)
+  return adminRequest(`/news/comments?${params.toString()}`)
 }
 export const getAdminNewsComments = (id, locale = 'es', status = 'all', page = 1, limit = 200) => {
   const params = new URLSearchParams({ locale, page: String(page), limit: String(limit) })

@@ -148,7 +148,8 @@ export class VotesService {
     const userPhotoUrl = voteUser?.photoUrl || '';
     const isStaffVote = Boolean(voteUser?.role && STAFF_ROLES.has(voteUser.role));
 
-    const artistName = context.contestant.artist?.name || '';
+    const artistName = context.contestant.song?.title || context.contestant.artist?.name || '';
+    const artistKey = this.voteKey(context.contestant);
     const pollTitle = context.poll.title || '';
     const pollConfig = (context.poll.config || {}) as Record<string, unknown>;
     const pollYear = Number(pollConfig.year || new Date(context.poll.createdAt).getFullYear());
@@ -157,7 +158,7 @@ export class VotesService {
       pollId: context.poll.id.toString(),
       roundId: context.round?.id?.toString() || '',
       contestantId: context.contestant.id.toString(),
-      artistId: context.contestant.artistId.toString(),
+      artistId: artistKey,
       userId: identity.userId?.toString() || '',
       username: voteUser?.username || '',
       userDisplayName,
@@ -187,7 +188,7 @@ export class VotesService {
           pollYear,
           roundId: context.round?.id?.toString() || null,
           contestantId: context.contestant.id.toString(),
-          artistId: context.contestant.artistId.toString(),
+          artistId: artistKey,
           artistName,
           userId: identity.userId?.toString() || '',
           username: voteUser?.username || null,
@@ -218,7 +219,7 @@ export class VotesService {
       pollId: context.poll.id.toString(),
       roundId: context.round?.id?.toString() || null,
       contestantId: context.contestant.id.toString(),
-      artistId: context.contestant.artistId.toString(),
+      artistId: artistKey,
       amount: countedAmount,
       spentAmount: amount,
       multiplier: voteMultiplier,
@@ -356,13 +357,67 @@ export class VotesService {
     return this.statusPayload(config.cooldownMinutes, remainingMs ? Date.now() + remainingMs : 0);
   }
 
+  private voteKey(contestant: { artistId: bigint; songId?: bigint | null; albumId?: bigint | null }) {
+    if (contestant.songId) return `song:${contestant.songId.toString()}`;
+    if (contestant.albumId) return `album:${contestant.albumId.toString()}`;
+    return contestant.artistId.toString();
+  }
+
   private async loadContext(dto: CastVoteDto) {
     const context = await this.loadPollOnly(dto.pollId, dto.roundId);
-    const contestantOr: any[] = [];
+    const include = { artist: true, song: true, album: true } as const;
+    const scoped = {
+      pollId: context.poll.id,
+      roundId: context.round?.id || null,
+    };
+
     if (dto.contestantId) {
-      contestantOr.push({ id: BigInt(Number(dto.contestantId) || 0) }, { firebaseId: dto.contestantId });
+      const contestant = await this.prisma.contestant.findFirst({
+        where: {
+          ...scoped,
+          OR: [
+            { id: BigInt(Number(dto.contestantId) || 0) },
+            { firebaseId: dto.contestantId },
+          ],
+        },
+        include,
+      });
+      const matchesId = contestant
+        && (contestant.id.toString() === String(dto.contestantId) || contestant.firebaseId === dto.contestantId);
+      if (matchesId && contestant) {
+        return { ...context, contestant };
+      }
     }
-    if (dto.artistId) {
+
+    const artistKey = String(dto.artistId || '');
+    if (artistKey.startsWith('song:')) {
+      const songKey = artistKey.slice(5);
+      if (/^\d+$/.test(songKey)) {
+        const contestant = await this.prisma.contestant.findFirst({
+          where: { ...scoped, songId: BigInt(songKey) },
+          include,
+        });
+        if (contestant) {
+          return { ...context, contestant };
+        }
+      }
+    }
+
+    if (artistKey.startsWith('album:')) {
+      const albumKey = artistKey.slice(6);
+      if (/^\d+$/.test(albumKey)) {
+        const contestant = await this.prisma.contestant.findFirst({
+          where: { ...scoped, albumId: BigInt(albumKey) },
+          include,
+        });
+        if (contestant) {
+          return { ...context, contestant };
+        }
+      }
+    }
+
+    const contestantOr: any[] = [];
+    if (dto.artistId && !artistKey.startsWith('song:') && !artistKey.startsWith('album:')) {
       contestantOr.push(
         { artist: { firebaseId: dto.artistId } },
         { artist: { slug: dto.artistId } },
@@ -376,11 +431,12 @@ export class VotesService {
 
     const contestant = await this.prisma.contestant.findFirst({
       where: {
-        pollId: context.poll.id,
-        roundId: context.round?.id || null,
+        ...scoped,
+        songId: null,
+        albumId: null,
         OR: contestantOr,
       },
-      include: { artist: true },
+      include,
     });
 
     if (!contestant) {

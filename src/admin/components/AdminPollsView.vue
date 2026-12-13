@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { translate } from '../../i18n'
+import { withAppBase } from '../../utils/appBase'
 import { deleteAdminPoll, getAdminPolls, updateAdminPoll } from '../../services/api/adminApi'
 
 const polls = ref([])
@@ -133,7 +134,7 @@ onMounted(loadPolls)
         </div>
 
         <a
-          href="/admin/votaciones/crear"
+          :href="withAppBase('/admin/votaciones/crear')"
           class="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-linear-to-r from-violet-500 to-fuchsia-500 px-5 py-3 text-sm font-black uppercase tracking-wide text-white shadow-lg shadow-fuchsia-950/40 transition hover:scale-[1.01] sm:w-auto"
         >
           <i class="fa-solid fa-plus mr-2" aria-hidden="true"></i>
@@ -210,13 +211,13 @@ onMounted(loadPolls)
 
             <div class="grid grid-cols-2 gap-2">
               <a
-                :href="`/admin/votaciones/${poll.id}`"
+                :href="withAppBase(`/admin/votaciones/${poll.id}`)"
                 class="inline-flex min-h-10 items-center justify-center rounded-2xl border border-fuchsia-300/25 bg-fuchsia-400/10 px-3 text-xs font-black text-fuchsia-100 transition hover:bg-fuchsia-400/20"
               >
                 {{ $t('admin.polls.manage') }}
               </a>
               <a
-                :href="`/admin/votaciones/editar/${poll.id}`"
+                :href="withAppBase(`/admin/votaciones/editar/${poll.id}`)"
                 class="inline-flex min-h-10 items-center justify-center rounded-2xl border border-cyan-300/25 bg-cyan-400/10 px-3 text-xs font-black text-cyan-100 transition hover:bg-cyan-400/20"
               >
                 {{ $t('admin.common.edit') }}
@@ -251,7 +252,7 @@ onMounted(loadPolls)
               {{ $t('admin.polls.emptyDescription') }}
             </p>
             <a
-              href="/admin/votaciones/crear"
+              :href="withAppBase('/admin/votaciones/crear')"
               class="mt-5 inline-flex rounded-full bg-linear-to-r from-violet-500 to-fuchsia-500 px-5 py-3 text-sm font-black uppercase tracking-wide text-white"
             >
               {{ $t('admin.polls.create') }}
@@ -320,13 +321,13 @@ onMounted(loadPolls)
                 <td class="px-4 py-4">
                   <div class="flex flex-wrap justify-end gap-2">
                     <a
-                      :href="`/admin/votaciones/${poll.id}`"
+                      :href="withAppBase(`/admin/votaciones/${poll.id}`)"
                       class="rounded-full border border-fuchsia-300/25 bg-fuchsia-400/10 px-4 py-2 text-xs font-black text-fuchsia-100 transition hover:bg-fuchsia-400/20"
                     >
                       {{ $t('admin.polls.manage') }}
                     </a>
                     <a
-                      :href="`/admin/votaciones/editar/${poll.id}`"
+                      :href="withAppBase(`/admin/votaciones/editar/${poll.id}`)"
                       class="rounded-full border border-cyan-300/25 bg-cyan-400/10 px-4 py-2 text-xs font-black text-cyan-100 transition hover:bg-cyan-400/20"
                     >
                       {{ $t('admin.common.edit') }}
@@ -359,7 +360,7 @@ onMounted(loadPolls)
                     {{ $t('admin.polls.emptyDescription') }}
                   </p>
                   <a
-                    href="/admin/votaciones/crear"
+                    :href="withAppBase('/admin/votaciones/crear')"
                     class="mt-5 inline-flex rounded-full bg-linear-to-r from-violet-500 to-fuchsia-500 px-5 py-3 text-sm font-black uppercase tracking-wide text-white"
                   >
                     {{ $t('admin.polls.create') }}

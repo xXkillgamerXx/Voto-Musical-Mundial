@@ -9,6 +9,13 @@ export const SAME_AS = [
   'https://twitter.com/MusicMundial',
   'https://www.instagram.com/MusicMundial',
 ]
+/** Default Organization sameAs — overridable from site settings. */
+export const DEFAULT_ORG_SAME_AS = [
+  ...SAME_AS,
+  'https://profile.google.com/@musicmundial',
+  'https://www.youtube.com/@MusicMundial',
+  'https://www.tiktok.com/@musicmundial_awards',
+]
 export const FACEBOOK_PAGE = 'https://www.facebook.com/MusicMundialEn/'
 export const TWITTER_SITE = '@MusicMundial'
 
@@ -24,6 +31,11 @@ export type NewsSchemaInput = {
   author?: string
   authorUrl?: string
   authorImage?: string
+  authorDescription?: string
+  authorJobTitle?: string
+  authorSameAs?: string[]
+  citations?: string[]
+  organizationSameAs?: string[]
   keywords?: string[]
   sections?: string[]
   categoryName?: string
@@ -33,7 +45,24 @@ export type NewsSchemaInput = {
 }
 
 const compact = <T extends Record<string, unknown>>(value: T) =>
-  Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined && item !== '' && item !== null)) as T
+  Object.fromEntries(
+    Object.entries(value).filter(([, item]) => {
+      if (item === undefined || item === '' || item === null) return false
+      if (Array.isArray(item) && item.length === 0) return false
+      return true
+    }),
+  ) as T
+
+const cleanUrlList = (values?: string[]) => {
+  const out: string[] = []
+  for (const raw of values || []) {
+    const value = String(raw || '').trim()
+    if (!/^https?:\/\//i.test(value)) continue
+    const https = value.replace(/^http:\/\//i, 'https://')
+    if (!out.includes(https)) out.push(https)
+  }
+  return out
+}
 
 export const languageOf = (locale: 'es' | 'en') => (locale === 'es' ? 'es-ES' : 'en-US')
 export const articleLanguage = (locale: 'es' | 'en') => (locale === 'es' ? 'es' : 'en-US')
@@ -51,14 +80,15 @@ export const siteHome = (origin: string, locale: 'es' | 'en') =>
 export const websiteId = (locale: 'es' | 'en') =>
   locale === 'es' ? 'https://www.musicmundial.com/es/#website' : 'https://www.musicmundial.com/#website'
 
-export const organizationNode = (origin: string, locale: 'es' | 'en') => {
+export const organizationNode = (origin: string, locale: 'es' | 'en', sameAs?: string[]) => {
   const lang = languageOf(locale)
-  return {
+  const links = cleanUrlList(sameAs?.length ? sameAs : DEFAULT_ORG_SAME_AS)
+  return compact({
     '@type': ['Organization', 'NewsMediaOrganization'],
     '@id': ORG_ID,
     name: SITE_NAME,
     url: siteHome(origin, locale),
-    sameAs: SAME_AS,
+    sameAs: links.length ? links : undefined,
     logo: {
       '@type': 'ImageObject',
       '@id': LOGO_ID,
@@ -75,7 +105,7 @@ export const organizationNode = (origin: string, locale: 'es' | 'en') => {
       width: 1000,
       height: 1000,
     },
-  }
+  })
 }
 
 export const websiteNode = (origin: string, locale: 'es' | 'en') => {
@@ -140,6 +170,16 @@ export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
   const articleLang = articleLanguage(input.locale)
   const imageCaption = input.imageCaption || input.title
   const videos = [...new Set((input.videos || []).map((id) => String(id || '').trim()).filter(Boolean))]
+  const authorSameAs = cleanUrlList(input.authorSameAs)
+  const citations = cleanUrlList(input.citations)
+  const authorDescription = String(input.authorDescription || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
+  const authorJobTitle =
+    String(input.authorJobTitle || '').trim().slice(0, 120) ||
+    (input.locale === 'es' ? 'Redactor' : 'Author')
+  const orgSameAs = cleanUrlList(input.organizationSameAs)
 
   const person =
     input.author && !authorIsOrg
@@ -156,6 +196,9 @@ export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
                 caption: input.author,
               }
             : undefined,
+          description: authorDescription || undefined,
+          jobTitle: authorJobTitle || undefined,
+          sameAs: authorSameAs.length ? authorSameAs : undefined,
           inLanguage: lang,
           worksFor: { '@id': ORG_ID },
         })
@@ -239,12 +282,13 @@ export const buildNewsArticleGraph = (input: NewsSchemaInput) => {
         inLanguage: articleLang,
         copyrightYear: year,
         copyrightHolder: { '@id': ORG_ID },
+        citation: citations.length ? citations : undefined,
         url,
         isPartOf: { '@id': pageId },
         thumbnailUrl: imageId,
       }),
       person,
-      organizationNode(origin, input.locale),
+      organizationNode(origin, input.locale, orgSameAs.length ? orgSameAs : undefined),
       {
         '@type': 'WebPage',
         '@id': pageId,
@@ -286,6 +330,8 @@ export const buildAuthorProfileGraph = (input: {
   description: string
   image?: string
   sameAs?: string[]
+  jobTitle?: string
+  organizationSameAs?: string[]
 }) => {
   const origin = toHttpsUrl(input.origin).replace(/\/$/, '')
   const url = toHttpsUrl(input.url).replace(/\/$/, '') || origin
@@ -296,16 +342,25 @@ export const buildAuthorProfileGraph = (input: {
   const pageId = `${url}/#webpage`
   const crumbId = `${url}/#breadcrumb`
   const home = siteHome(origin, input.locale)
+  const sameAs = cleanUrlList(input.sameAs)
+  const jobTitle =
+    String(input.jobTitle || '').trim().slice(0, 120) ||
+    (input.locale === 'es' ? 'Redactor' : 'Author')
+  const description = String(input.description || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 300)
+  const orgSameAs = cleanUrlList(input.organizationSameAs)
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      organizationNode(origin, input.locale),
+      organizationNode(origin, input.locale, orgSameAs.length ? orgSameAs : undefined),
       compact({
         '@type': 'ProfilePage',
         '@id': pageId,
         url,
         name: `${input.name}, Author at ${SITE_NAME}`,
-        description: input.description,
+        description: description || undefined,
         inLanguage: lang,
         isPartOf: { '@id': websiteId(input.locale) },
         about: { '@id': authorIsOrg ? ORG_ID : personId },
@@ -320,8 +375,9 @@ export const buildAuthorProfileGraph = (input: {
             name: input.name,
             url,
             image: image || undefined,
-            sameAs: input.sameAs?.length ? input.sameAs : undefined,
-            jobTitle: input.locale === 'es' ? 'Redactor' : 'Author',
+            description: description || undefined,
+            sameAs: sameAs.length ? sameAs : undefined,
+            jobTitle: jobTitle || undefined,
             worksFor: { '@id': ORG_ID },
           }),
       {
