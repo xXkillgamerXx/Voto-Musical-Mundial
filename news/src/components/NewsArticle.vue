@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { onStoredAuthChange } from '../../../src/services/api/client'
-import { getNewsPopular, getNewsPost } from '../../../src/services/api/newsApi'
+import { getNewsPopular, getNewsPost, getNewsPosts } from '../../../src/services/api/newsApi'
 import { isStoredAdminUser } from '../../../src/utils/suppressPageAds'
 import { t } from '../lib/copy'
 import { expandNewsEmbeds, hydrateYoutubeEmbeds, loadTwitterEmbeds, youtubeVideoIds } from '../lib/embeds'
@@ -10,6 +10,7 @@ import { categoryHref, coverErrorFallback, coverOf, formatNewsDate, tagHref, typ
 import { newsRouteState } from '../lib/route-state'
 import { applyHomeSeo, applyNewsSeo } from '../lib/seo'
 import { readMemoryCache, useDelayedLoading, writeMemoryCache } from '../lib/smartLoader'
+import { takeArticlePreview } from '../lib/articlePreview'
 import { handoffWhenImageReady, markNewsSpaReady } from '../lib/ssrHandoff'
 import NewsComments from './NewsComments.vue'
 import NewsAuthorHover from './NewsAuthorHover.vue'
@@ -113,9 +114,22 @@ const isGif = (item: { url: string; type?: string; name?: string }) =>
 async function load() {
   const cacheKey = `article:${loc.value}:${props.slug}`
   const cached = readMemoryCache<NewsCard & { content?: string; related?: NewsCard[] }>(cacheKey, ARTICLE_CACHE_TTL_MS)
+  const preview = takeArticlePreview(props.slug, loc.value)
   error.value = ''
   if (cached) {
     post.value = cached
+    loading.value = false
+  } else if (preview) {
+    post.value = {
+      id: '',
+      slug: props.slug,
+      title: preview.title,
+      excerpt: '',
+      coverUrl: preview.coverUrl || '',
+      category: preview.category || '',
+      categorySlug: '',
+      href: preview.href || window.location.pathname,
+    }
     loading.value = false
   } else {
     loading.value = true
@@ -128,6 +142,15 @@ async function load() {
     const fresh = await getNewsPost(props.slug, loc.value)
     post.value = fresh
     writeMemoryCache(cacheKey, fresh)
+    if (!(fresh.related || []).length && fresh.categorySlug) {
+      getNewsPosts({ category: fresh.categorySlug, limit: 6, locale: loc.value })
+        .then((feed) => {
+          if (post.value?.slug !== props.slug) return
+          const related = (feed.items || []).filter((item) => item.slug !== props.slug).slice(0, 6)
+          if (related.length) post.value = { ...post.value, related }
+        })
+        .catch(() => undefined)
+    }
     applyNewsSeo({
       type: 'article',
       locale: loc.value,

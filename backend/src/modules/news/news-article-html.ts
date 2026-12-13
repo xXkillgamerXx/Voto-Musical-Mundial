@@ -340,6 +340,31 @@ export const renderAuthorBody = (body: AuthorBody) => {
   </div>`;
 };
 
+/**
+ * visible: the note is on screen until Vue is ready (no "Cargando noticia").
+ * Otherwise the text stays in the HTML for Google and the designed page shows at once.
+ */
+export const injectNewsSsr = (html: string, shell: string, visible = false) => {
+  let out = html;
+  if (!out.includes('news-ssr-hide')) {
+    const css = visible
+      ? 'html:not(.news-spa-ready) #app{display:none}html.news-spa-ready #news-ssr{display:none}'
+      : '#news-ssr{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;clip-path:inset(50%)!important;white-space:nowrap!important;border:0!important}';
+    out = out.replace(
+      '</head>',
+      `    <style id="news-ssr-hide">${css}</style>\n  </head>`,
+    );
+  }
+  // Vote missions: report ?vmm= visits even before the SPA boots on SSR HTML.
+  if (!out.includes('mission-visit.js')) {
+    out = out.replace(
+      '</head>',
+      '    <script src="/mission-visit.js" async></script>\n  </head>',
+    );
+  }
+  return out.replace(/<div id="app"><\/div>/i, `<div id="app"></div>\n    ${shell}`);
+};
+
 export const paintArticleIndex = (html: string, head: ArticleHead, body?: ArticleBody, author?: AuthorBody) => {
   const lang = head.locale === 'es' ? 'es' : 'en';
   let out = html.replace(
@@ -351,20 +376,7 @@ export const paintArticleIndex = (html: string, head: ArticleHead, body?: Articl
   out = out.replace(/<title>[^<]*<\/title>/i, (match) => `${match}\n${rankMathBlock(head)}`);
   if (body || author) {
     const shell = author ? renderAuthorBody(author) : renderArticleBody(body as ArticleBody);
-    if (!out.includes('news-ssr-hide')) {
-      out = out.replace(
-        '</head>',
-        '    <style id="news-ssr-hide">html:not(.news-spa-ready) #app{display:none}html.news-spa-ready #news-ssr{display:none}</style>\n  </head>',
-      );
-    }
-    // Vote missions: report ?vmm= visits even before the SPA boots on SSR article HTML.
-    if (!out.includes('mission-visit.js')) {
-      out = out.replace(
-        '</head>',
-        '    <script src="/mission-visit.js" async></script>\n  </head>',
-      );
-    }
-    out = out.replace(/<div id="app"><\/div>/i, `<div id="app"></div>\n    ${shell}`);
+    out = injectNewsSsr(out, shell, true);
   }
   return out;
 };

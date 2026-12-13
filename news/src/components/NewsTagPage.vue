@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { getNewsTag } from '../../../src/services/api/newsApi'
+import { markNewsSpaReady } from '../lib/ssrHandoff'
 import { t } from '../lib/copy'
 import { withLocale } from '../lib/locale'
 import { coverErrorFallback, coverOf, formatNewsDate, tagHref, type NewsCard } from '../lib/news'
@@ -102,6 +103,7 @@ async function load(reset = true) {
     page.value = null
   } finally {
     loading.value = false
+    markNewsSpaReady()
   }
 }
 

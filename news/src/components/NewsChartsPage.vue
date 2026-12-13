@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { t } from '../lib/copy'
+import { markNewsSpaReady } from '../lib/ssrHandoff'
 import { CHART_BOARD_FROM_SLUG, CHART_BOARD_IDS, chartBoardSlug } from '../lib/news'
 import { applyNewsSeo } from '../lib/seo'
 import { withLocale } from '../lib/locale'
@@ -887,6 +888,7 @@ onMounted(async () => {
     error.value = t(loc.value, 'chartsMissing')
   } finally {
     loading.value = false
+    markNewsSpaReady()
   }
   onHashChange = () => {
     readUrlState()

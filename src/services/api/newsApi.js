@@ -32,8 +32,20 @@ export const getNewsPosts = ({ page = 1, limit = 12, category = '', q = '', loca
   if (q) params.set('q', q)
   return apiRequest(`/news/posts?${params.toString()}`)
 }
-export const getNewsPost = (slug, locale) =>
-  apiRequest(withLocale(`/news/posts/${encodeURIComponent(slug)}`, locale))
+const postInflight = new Map()
+
+export const getNewsPost = (slug, locale) => {
+  const key = `${newsLocale(locale)}:${slug}`
+  const existing = postInflight.get(key)
+  if (existing) return existing
+  const pending = apiRequest(withLocale(`/news/posts/${encodeURIComponent(slug)}`, locale)).finally(() => {
+    postInflight.delete(key)
+  })
+  postInflight.set(key, pending)
+  return pending
+}
+
+export const prefetchNewsPost = (slug, locale) => getNewsPost(slug, locale).catch(() => null)
 export const getNewsAuthor = (slug, { page = 1, limit = 18, locale } = {}) => {
   const params = new URLSearchParams({
     page: String(page),

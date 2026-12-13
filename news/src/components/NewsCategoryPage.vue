@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { markNewsSpaReady } from '../lib/ssrHandoff'
 import { getNewsPopular, getNewsPosts } from '../../../src/services/api/newsApi'
 import { withLocale } from '../lib/locale'
 import { t } from '../lib/copy'
@@ -90,6 +91,7 @@ async function load(reset = true) {
     error.value = t(loc.value, 'categoryMissing')
   } finally {
     loading.value = false
+    markNewsSpaReady()
   }
   const feed = await popularPromise
   if (feed) {

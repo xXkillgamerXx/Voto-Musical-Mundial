@@ -150,6 +150,100 @@ const serveNewsHtml = (res, base) => {
   res.end(html)
 }
 
+const adaptDevHtml = (html, base) => {
+  const client = `${String(base).replace(/\/+$/, '')}/@vite/client`
+  const main = toFsUrl(path.join(newsRoot, 'src/main.ts'), base)
+  const scripts = `<script type="module" src="${client}"></script>\n    <script type="module" src="${main}"></script>`
+  let out = String(html || '').replace(/<script type="module" src="[^"]*"><\/script>/gi, '')
+  out = out.replace(/<link rel="stylesheet"[^>]*href="\/assets\/[^"]+"[^>]*>/gi, '')
+  if (out.includes('</body>')) return out.replace('</body>', `    ${scripts}\n  </body>`)
+  return `${out}\n${scripts}`
+}
+
+const LISTING_SHORTCUTS = new Set([
+  'kpop',
+  'k-pop',
+  'noticias',
+  'viral',
+  'pop',
+  'series',
+  'celebridades',
+  'entretenimiento',
+  'peliculas',
+  'k-drama',
+])
+
+const listingApiPath = (urlPath) => {
+  const clean = String(urlPath || '/').replace(/\/+$/, '') || '/'
+  if (clean === '/') return '/api/news/page/home?locale=en'
+  if (clean === '/es') return '/api/news/page/home?locale=es'
+  let match = clean.match(/^\/category\/([A-Za-z0-9_-]+)$/)
+  if (match) return `/api/news/page/category/${encodeURIComponent(match[1])}?locale=en`
+  match = clean.match(/^\/es\/categoria\/([A-Za-z0-9_-]+)$/)
+  if (match) return `/api/news/page/category/${encodeURIComponent(match[1])}?locale=es`
+  match = clean.match(/^\/tag\/([A-Za-z0-9_-]+)$/)
+  if (match) return `/api/news/page/tag/${encodeURIComponent(match[1])}?locale=en`
+  match = clean.match(/^\/es\/tag\/([A-Za-z0-9_-]+)$/)
+  if (match) return `/api/news/page/tag/${encodeURIComponent(match[1])}?locale=es`
+  match = clean.match(/^\/([A-Za-z0-9_-]+)$/)
+  if (match && LISTING_SHORTCUTS.has(match[1])) {
+    return `/api/news/page/category/${encodeURIComponent(match[1])}?locale=en`
+  }
+  match = clean.match(/^\/es\/([A-Za-z0-9_-]+)$/)
+  if (match && LISTING_SHORTCUTS.has(match[1])) {
+    return `/api/news/page/category/${encodeURIComponent(match[1])}?locale=es`
+  }
+  match = clean.match(/^\/charts\/([a-z0-9-]+)$/)
+  if (match && match[1] !== 'spotify') return `/api/news/page/chart/${encodeURIComponent(match[1])}?locale=en`
+  match = clean.match(/^\/es\/charts\/([a-z0-9-]+)$/)
+  if (match) return `/api/news/page/chart/${encodeURIComponent(match[1])}?locale=es`
+  match = clean.match(/^\/author\/(es|en)\/([A-Za-z0-9_-]+)$/i)
+  if (match) return `/api/news/share-author/${encodeURIComponent(match[2])}?locale=${match[1].toLowerCase()}`
+  return ''
+}
+
+const proxyNewsHtml = (apiPath, req, res, base, onMiss) => {
+  const upstream = http.request(
+    {
+      hostname: '127.0.0.1',
+      port: 4000,
+      path: apiPath,
+      method: 'GET',
+      headers: {
+        accept: 'text/html',
+        host: String(req.headers.host || '127.0.0.1:5174'),
+        'x-forwarded-proto': 'http',
+      },
+    },
+    (upstreamRes) => {
+      const chunks = []
+      upstreamRes.on('data', (chunk) => chunks.push(chunk))
+      upstreamRes.on('end', () => {
+        if (onMiss && (!upstreamRes.statusCode || upstreamRes.statusCode >= 500)) {
+          onMiss()
+          return
+        }
+        const type = String(upstreamRes.headers['content-type'] || '')
+        let body = Buffer.concat(chunks)
+        if (type.includes('text/html')) body = Buffer.from(adaptDevHtml(body.toString('utf8'), base))
+        res.statusCode = upstreamRes.statusCode || 200
+        res.setHeader('Content-Type', type || 'text/html; charset=utf-8')
+        const robots = upstreamRes.headers['x-robots-tag']
+        if (robots) res.setHeader('X-Robots-Tag', robots)
+        res.end(body)
+      })
+    },
+  )
+  upstream.on('error', () => {
+    if (onMiss) onMiss()
+    else {
+      res.statusCode = 502
+      res.end('News page unavailable')
+    }
+  })
+  upstream.end()
+}
+
 const proxyLegacyRoot = (slug, req, res, onMiss) => {
   const upstream = http.request(
     {
@@ -246,19 +340,35 @@ export const musicMundialLandingPlugin = () => ({
         return
       }
 
+      const pageApi = listingApiPath(urlPath)
+      if (pageApi) {
+        proxyNewsHtml(pageApi, req, res, base, () => serveNewsHtml(res, base))
+        return
+      }
+
       const rootSlug = urlPath.match(/^\/([A-Za-z0-9_-]+)\/?$/)
       if (rootSlug && !RESERVED_SLUGS.has(rootSlug[1])) {
         proxyLegacyRoot(rootSlug[1], req, res, () => {
-          // En Vite local la SPA carga el CSS vivo; el HTML SSR de /api/news/share
-          // apunta a /assets/*.css del build y aquí suele 404 → página sin estilos.
-          serveNewsHtml(res, base)
+          proxyNewsHtml(
+            `/api/news/share/${encodeURIComponent(rootSlug[1])}?locale=en`,
+            req,
+            res,
+            base,
+            () => serveNewsHtml(res, base),
+          )
         })
         return
       }
 
       const shareTarget = articleShareTarget(urlPath)
       if (shareTarget) {
-        serveNewsHtml(res, base)
+        proxyNewsHtml(
+          `/api/news/share/${encodeURIComponent(shareTarget.slug)}?locale=${shareTarget.locale}`,
+          req,
+          res,
+          base,
+          () => serveNewsHtml(res, base),
+        )
         return
       }
 

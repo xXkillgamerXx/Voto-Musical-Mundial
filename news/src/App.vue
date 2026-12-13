@@ -5,7 +5,7 @@ import CatsCard from './components/CatsCard.vue'
 import NavIcon from './components/NavIcon.vue'
 import NewsArticle from './components/NewsArticle.vue'
 import { FORUM_BOARDS, forumCover } from './lib/forum'
-import { markNewsSpaReady, startSsrHandoff } from './lib/ssrHandoff'
+import { hasSsrShell, markNewsSpaReady, startSsrHandoff } from './lib/ssrHandoff'
 
 const AuthDialog = defineAsyncComponent(() => import('./components/AuthDialog.vue'))
 const NewsAdminPage = defineAsyncComponent(() => import('./components/NewsAdminPage.vue'))
@@ -17,7 +17,8 @@ const NewsTagPage = defineAsyncComponent(() => import('./components/NewsTagPage.
 const NewsForumPage = defineAsyncComponent(() => import('./components/NewsForumPage.vue'))
 const NewsProfilePage = defineAsyncComponent(() => import('./components/NewsProfilePage.vue'))
 const NewsStaticPage = defineAsyncComponent(() => import('./components/NewsStaticPage.vue'))
-import { getNewsHome, getNewsPosts } from '../../src/services/api/newsApi'
+import { getNewsHome, getNewsPosts, prefetchNewsPost } from '../../src/services/api/newsApi'
+import { rememberArticlePreview } from './lib/articlePreview'
 import { t, type CopyKey } from './lib/copy'
 import {
   categoryHref,
@@ -153,6 +154,24 @@ function onNewsClick(event: MouseEvent) {
   const first = url.pathname.split('/').filter(Boolean)[0]
   const path = first === 'es' || first === 'en' ? url.pathname : withLocale(url.pathname, siteLocale.value)
   if (isSiteAdminPath(path) || isStoredAdminUser()) setAdminAdsSuppressed(true)
+  const opened = parseNewsPage(path)
+  if (opened.name === 'article') {
+    const heading = link.querySelector('h1,h2,h3,h4')
+    const title = (heading?.textContent || '').replace(/\s+/g, ' ').trim()
+    const image = link.querySelector('img')?.getAttribute('src') || ''
+    const category = (link.querySelector('.category, .chip')?.textContent || '').replace(/\s+/g, ' ').trim()
+    if (title) {
+      rememberArticlePreview({
+        slug: opened.slug,
+        locale: opened.locale,
+        title,
+        coverUrl: image,
+        category,
+        href: path,
+      })
+    }
+    prefetchNewsPost(opened.slug, opened.locale)
+  }
   const next = withPageCacheBuster(`${path}${url.search}`)
   closeMenu()
   if (`${window.location.pathname}${window.location.search}` === next) return
@@ -445,7 +464,8 @@ function onGtagReady() {
 }
 
 onMounted(() => {
-  if (newsPage.value.name === 'article' || newsPage.value.name === 'author') startSsrHandoff()
+  const listing = newsPage.value.name === 'home' || newsPage.value.name === 'category' || newsPage.value.name === 'tag' || newsPage.value.name === 'charts'
+  if (newsPage.value.name === 'article' || newsPage.value.name === 'author' || (listing && hasSsrShell())) startSsrHandoff()
   else markNewsSpaReady()
   startSlides()
   syncCatSize()
@@ -470,6 +490,7 @@ onMounted(() => {
 watch(
   () => [newsPage.value.name, homeReady.value, homeFeedLocale.value] as const,
   async ([name, ready]) => {
+    if (name === 'home' && ready) markNewsSpaReady()
     if (name !== 'home' || !ready) return
     await nextTick()
     bindRise()

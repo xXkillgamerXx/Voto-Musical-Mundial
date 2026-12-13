@@ -569,12 +569,25 @@ export class NewsService {
   async findBySlug(slug: string, localeValue?: string) {
     const locale = this.mysql.locale(localeValue);
     const key = String(slug || '').trim();
-    let post = await this.lookupPublished(locale, key);
+    const cacheKey = `cache:news:post:${locale}:${key}`;
+    try {
+      const cached = await this.redis.client.get(cacheKey);
+      if (cached) return JSON.parse(cached);
+    } catch {
+      // Redis down: read from MySQL.
+    }
+    let post = await this.lookupArticle(locale, key);
     if (!post) {
       post = await this.lookupTranslated(locale, key);
     }
     if (!post) throw new NotFoundException('No encontramos esa noticia.');
-    return this.presentArticle(locale, post);
+    const payload = await this.presentArticle(locale, post);
+    try {
+      await this.redis.client.set(cacheKey, JSON.stringify(payload), 'EX', 90);
+    } catch {
+      // Serve without cache if Redis write fails.
+    }
+    return payload;
   }
 
   async legacySpanishRedirect(slug: string) {
@@ -594,32 +607,12 @@ export class NewsService {
   async shareCard(slug: string, localeValue?: string) {
     const locale = this.mysql.locale(localeValue);
     const key = String(slug || '').trim();
-    const post = (await this.lookupPublished(locale, key)) || (await this.lookupTranslated(locale, key));
+    const post = (await this.lookupArticle(locale, key)) || (await this.lookupTranslated(locale, key));
     if (!post) return null;
-    const cats = await this.categoriesFor(locale, [post.ID]);
-    const [card] = await this.withAuthors(locale, [toCard(post, cats.get(post.ID) || [], locale)]);
-    const tags = await this.tagsFor(locale, [post.ID]);
-    const author = post.author_nicename ? await this.authorProfile(locale, post.author_nicename) : null;
-    const content = await this.expandRelatedInHtml(locale, String(post.post_content || ''), {
-      postId: post.ID,
-      postName: post.post_name,
-    });
-    const sources = parseArticleSources(await this.getMeta(locale, post.ID, '_vmm_sources'));
+    const article = await this.presentArticle(locale, post);
     return {
-      ...card,
-      authorBio: author?.bio || '',
-      authorShortBio: author?.shortBio || clipPlain(author?.bio, 300),
-      authorJobTitle: author?.jobTitle || '',
-      authorSameAs: author?.sameAs || [],
-      authorWebsite: author?.website || '',
-      authorSocials: author?.socials || {},
-      authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
-      authorPostCount: author?.postCount || 0,
-      sources,
-      content,
+      ...article,
       videos: youtubeVideoIds(post.post_content || ''),
-      tags: (tags.get(post.ID) || []).map((item) => ({ slug: item.slug, name: item.name })),
-      alternate: await this.alternateFor(locale, post),
     };
   }
 
@@ -2121,7 +2114,11 @@ export class NewsService {
     return { organizationSameAs: [...DEFAULT_ORG_SAME_AS], commentsEnabled: true };
   }
 
+  private siteSettingsReady = new Set<NewsLocale>();
+  private siteSettingsCache = new Map<NewsLocale, { at: number; value: SiteSettings }>();
+
   private async ensureSiteSettingsTable(locale: NewsLocale) {
+    if (this.siteSettingsReady.has(locale)) return;
     await this.mysql.exec(
       locale,
       `CREATE TABLE IF NOT EXISTS vmm_site_settings (
@@ -2130,25 +2127,34 @@ export class NewsService {
         updated_at DATETIME NOT NULL
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
     );
+    this.siteSettingsReady.add(locale);
   }
 
   async getSiteSettings(localeValue?: string): Promise<SiteSettings> {
     const locale = this.mysql.locale(localeValue || 'en');
+    const cached = this.siteSettingsCache.get(locale);
+    if (cached && Date.now() - cached.at < 60_000) return cached.value;
     try {
       await this.ensureSiteSettingsTable(locale);
       const rows = await this.mysql.query<{ settings_json: string }>(
         locale,
         `SELECT settings_json FROM vmm_site_settings WHERE id = 1 LIMIT 1`,
       );
-      if (!rows[0]?.settings_json) return this.defaultSiteSettings();
+      if (!rows[0]?.settings_json) {
+        const defaults = this.defaultSiteSettings();
+        this.siteSettingsCache.set(locale, { at: Date.now(), value: defaults });
+        return defaults;
+      }
       const parsed = JSON.parse(rows[0].settings_json) as Partial<SiteSettings>;
       const links = Array.isArray(parsed.organizationSameAs)
         ? parsed.organizationSameAs.map((item) => sanitizeSocialUrl(item)).filter(Boolean)
         : [];
-      return {
+      const settings = {
         organizationSameAs: links.length ? [...new Set(links)] : [...DEFAULT_ORG_SAME_AS],
         commentsEnabled: parsed.commentsEnabled !== false,
       };
+      this.siteSettingsCache.set(locale, { at: Date.now(), value: settings });
+      return settings;
     } catch {
       return this.defaultSiteSettings();
     }
@@ -2199,6 +2205,8 @@ export class NewsService {
     } catch (error) {
       this.logger.warn(`site settings sync(${other}) failed: ${error instanceof Error ? error.message : error}`);
     }
+    this.siteSettingsCache.delete(locale);
+    this.siteSettingsCache.delete(other);
     return serialize(settings);
   }
 
@@ -2790,12 +2798,12 @@ export class NewsService {
     return rows.map((row) => toCard(row, cats.get(row.ID) || [], locale));
   }
 
-  private postSelect(light = false) {
+  private postSelect(light = false, extraSelect = '') {
     const content = light ? '' : 'p.post_content, ';
     return `SELECT p.ID, p.post_title, p.post_name, p.post_excerpt, ${content}p.post_date, p.post_modified, p.post_status, p.comment_status, p.post_author,
       p.comment_count, COALESCE(NULLIF(u.display_name, ''), u.user_nicename, u.user_login) AS author_name,
       u.user_nicename AS author_nicename, u.user_email AS author_email, att.guid AS cover_url,
-      att.post_excerpt AS cover_caption, imgalt.meta_value AS cover_alt
+      att.post_excerpt AS cover_caption, imgalt.meta_value AS cover_alt${extraSelect}
       FROM wpgn_posts p
       LEFT JOIN wpgn_users u ON u.ID = p.post_author
       LEFT JOIN wpgn_postmeta th ON th.post_id = p.ID AND th.meta_key = '_thumbnail_id'
@@ -3045,6 +3053,36 @@ export class NewsService {
     return locale === 'en' ? 'es' : 'en';
   }
 
+  private articleExtraSelect() {
+    return `,
+      (SELECT GROUP_CONCAT(CONCAT(tt.taxonomy, '${'\u001f'}', t.slug, '${'\u001f'}', t.name) SEPARATOR '${'\u001e'}')
+       FROM wpgn_term_relationships tr
+       JOIN wpgn_term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy IN ('category', 'post_tag')
+       JOIN wpgn_terms t ON t.term_id = tt.term_id
+       WHERE tr.object_id = p.ID) AS article_terms,
+      (SELECT meta_value FROM wpgn_postmeta WHERE post_id = p.ID AND meta_key = '_vmm_sources' LIMIT 1) AS article_sources,
+      (SELECT meta_value FROM wpgn_postmeta WHERE post_id = p.ID AND meta_key = '_vmm_alt_slug' LIMIT 1) AS article_alt,
+      (SELECT meta_value FROM wpgn_postmeta WHERE post_id = p.ID AND meta_key = '_vmm_attachments' LIMIT 1) AS article_attachments`;
+  }
+
+  private async lookupArticle(locale: NewsLocale, slug: string) {
+    const key = String(slug || '').trim();
+    if (!key) return null;
+    const rows = await this.mysql.query<
+      PostRow & {
+        article_terms?: string | null;
+        article_sources?: string | null;
+        article_alt?: string | null;
+        article_attachments?: string | null;
+      }
+    >(
+      locale,
+      `${this.postSelect(false, this.articleExtraSelect())} WHERE p.post_type = 'post' AND p.post_status = 'publish' AND p.post_name = ? LIMIT 1`,
+      [key],
+    );
+    return rows[0] || null;
+  }
+
   private async lookupPublished(locale: NewsLocale, slug: string) {
     const key = String(slug || '').trim();
     if (!key) return null;
@@ -3080,94 +3118,100 @@ export class NewsService {
     return null;
   }
 
-  private async presentArticle(locale: NewsLocale, post: PostRow) {
-    const cats = await this.categoriesFor(locale, [post.ID]);
-    const tags = await this.tagsFor(locale, [post.ID]);
-    const postTags = tags.get(post.ID) || [];
-    const tagSlugs = postTags.map((item) => item.slug).filter(Boolean).slice(0, 4);
-    const categorySlugs = (cats.get(post.ID) || []).slice(0, 1).map((item) => item.slug);
-    const relatedByTags = tagSlugs.length
-      ? await Promise.all(
-          tagSlugs.map((tag) =>
-            this.loadPosts(locale, {
-              page: 1,
-              limit: 6,
-              tag,
-              excludeId: post.ID,
-              skipCount: true,
-              light: true,
-              order: 'comments',
-            }),
+  private async presentArticle(
+    locale: NewsLocale,
+    post: PostRow & {
+      article_terms?: string | null;
+      article_sources?: string | null;
+      article_alt?: string | null;
+      article_attachments?: string | null;
+    },
+  ) {
+    const other = this.otherLocale(locale);
+    const bundled = Object.prototype.hasOwnProperty.call(post, 'article_terms');
+    const [rows, settings] = bundled
+      ? ([[], await this.getSiteSettings(locale)] as const)
+      : await Promise.all([
+          this.mysql.query<{ kind: string; k: string; a: string | null; b: string | null }>(
+            locale,
+            `SELECT 'term' AS kind, tt.taxonomy AS k, t.slug AS a, t.name AS b
+             FROM wpgn_term_relationships tr
+             JOIN wpgn_term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy IN ('category', 'post_tag')
+             JOIN wpgn_terms t ON t.term_id = tt.term_id
+             WHERE tr.object_id = ?
+             UNION ALL
+             SELECT 'meta', meta_key, meta_value, ''
+             FROM wpgn_postmeta
+             WHERE post_id = ? AND meta_key IN ('_vmm_sources', '_vmm_alt_slug', '_vmm_attachments')`,
+            [post.ID, post.ID],
           ),
-        )
-      : [];
-    const relatedPool: Array<(typeof relatedByTags)[number]['items'][number]> = [];
-    const seen = new Set<string>([String(post.ID), post.post_name]);
-    for (const batch of relatedByTags) {
-      for (const item of batch.items) {
-        if (seen.has(item.id) || seen.has(item.slug)) continue;
-        seen.add(item.id);
-        seen.add(item.slug);
-        relatedPool.push(item);
-        if (relatedPool.length >= 6) break;
-      }
-      if (relatedPool.length >= 6) break;
-    }
-    if (relatedPool.length < 4 && categorySlugs.length) {
-      const byCategory = await this.loadPosts(locale, {
-        page: 1,
-        limit: 6,
-        slugs: categorySlugs,
-        excludeId: post.ID,
-        skipCount: true,
-        light: true,
-      });
-      for (const item of byCategory.items) {
-        if (seen.has(item.id) || seen.has(item.slug)) continue;
-        seen.add(item.id);
-        seen.add(item.slug);
-        relatedPool.push(item);
-        if (relatedPool.length >= 6) break;
+          this.getSiteSettings(locale),
+        ]);
+    const categories: Array<{ slug: string; name: string }> = [];
+    const postTags: Array<{ slug: string; name: string }> = [];
+    const meta = new Map<string, string>();
+    if (bundled) {
+      meta.set('_vmm_sources', String(post.article_sources || ''));
+      meta.set('_vmm_alt_slug', String(post.article_alt || ''));
+      meta.set('_vmm_attachments', String(post.article_attachments || ''));
+      for (const piece of String(post.article_terms || '').split('\u001e')) {
+        if (!piece) continue;
+        const [taxonomy, slug, name] = piece.split('\u001f');
+        const term = { slug: String(slug || ''), name: String(name || '').replace(/&amp;/g, '&') };
+        if (taxonomy === 'post_tag') postTags.push(term);
+        else if (taxonomy === 'category') categories.push(term);
       }
     }
-    const [card] = await this.withAuthors(locale, [toCard(post, cats.get(post.ID) || [], locale)]);
-    const attachments = await this.attachmentsFor(locale, post.ID);
-    const commentCount = await this.commentCount(locale, post.ID);
-    const alternate = await this.alternateFor(locale, post);
-    const author = post.author_nicename ? await this.authorProfile(locale, post.author_nicename) : null;
-    const dek = String(post.post_excerpt || '').trim();
-    const commentsMode = await this.effectiveCommentsMode(locale, post.ID);
+    for (const row of rows) {
+      if (row.kind === 'meta') {
+        meta.set(String(row.k || ''), String(row.a || ''));
+        continue;
+      }
+      const term = {
+        slug: String(row.a || ''),
+        name: String(row.b || '').replace(/&amp;/g, '&'),
+      };
+      if (row.k === 'post_tag') postTags.push(term);
+      else categories.push(term);
+    }
+    let attachments: ReturnType<NewsService['parseAttachments']> = [];
+    try {
+      attachments = this.parseAttachments(JSON.parse(meta.get('_vmm_attachments') || '[]'));
+    } catch {
+      attachments = [];
+    }
+    const card = toCard(post, categories, locale);
+    const alt = String(meta.get('_vmm_alt_slug') || '').trim();
+    const commentsMode =
+      settings.commentsEnabled === false ? 'disabled' : card.commentsMode;
     return serialize({
       ...card,
       commentsMode,
-      // Listas/SEO pueden usar excerpt con fallback; el h2 de artículo solo si hay dek manual.
-      dek,
-      authorBio: author?.bio || '',
-      authorShortBio: author?.shortBio || clipPlain(author?.bio, 300),
-      authorJobTitle: author?.jobTitle || '',
-      authorSameAs: author?.sameAs || [],
-      authorWebsite: author?.website || '',
-      authorSocials: author?.socials || {},
-      authorPhotoUrl: author?.photoUrl || card.authorPhotoUrl || '',
-      authorPostCount: author?.postCount || 0,
-      sources: parseArticleSources(await this.getMeta(locale, post.ID, '_vmm_sources')),
-      content: await this.expandRelatedInHtml(
-        locale,
+      dek: String(post.post_excerpt || '').trim(),
+      authorBio: '',
+      authorShortBio: '',
+      authorJobTitle: '',
+      authorSameAs: [] as string[],
+      authorWebsite: '',
+      authorSocials: {},
+      authorPhotoUrl: card.authorPhotoUrl || '',
+      authorPostCount: 0,
+      sources: parseArticleSources(meta.get('_vmm_sources')),
+      content: replaceRelatedShortcodes(
         ensureImageAlts(
           ensureImageLayout(expandNewsEmbeds(sanitizeNewsHtml(post.post_content))),
           String(post.post_title || card.title || ''),
         ),
-        {
-          postId: post.ID,
-          postName: post.post_name,
-          fallback: relatedPool,
-        },
+        () => [],
+        locale,
       ),
-      tags: postTags.map((item) => ({ slug: item.slug, name: item.name })),
+      tags: postTags,
       attachments,
-      commentCount,
-      alternate,
-      related: relatedPool.filter((item) => item.slug !== post.post_name).slice(0, 6),
+      commentCount: Number(post.comment_count || 0),
+      alternate: alt
+        ? { id: '', slug: alt, href: publicHref(other, alt), locale: other }
+        : null,
+      related: [],
     });
   }
 
