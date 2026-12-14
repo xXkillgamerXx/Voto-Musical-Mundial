@@ -83,6 +83,24 @@ const countryQuery = ref('')
 const availableCountries = ref<CountryMeta[]>([])
 const packedCountries = ref<CountryMeta[]>([])
 const countryCache = new Map<string, ChartPack>()
+const chartsSlot = globalThis as { __mmCharts?: { at: number; data: ChartsData } }
+const CHARTS_MEMORY_MS = 5 * 60 * 1000
+const BOARD_PACK_KEY: Record<string, keyof ChartsData> = {
+  radio: 'radio',
+  spotify: 'daily',
+  listeners: 'listeners',
+  youtube: 'latest',
+  trending: 'trending',
+  countries: 'insights',
+}
+const emptyCharts = (): ChartsData => ({
+  daily: { tracks: [] },
+  listeners: { tracks: [] },
+  latest: { tracks: [] },
+  trending: { tracks: [] },
+  insights: { tracks: [] },
+  radio: { tracks: [] },
+})
 const countryBtn = ref<HTMLElement | null>(null)
 const selectedWeek = ref('')
 const INITIAL_SIZE = 12
@@ -838,36 +856,22 @@ const onDocClick = (event: MouseEvent) => {
 onMounted(async () => {
   loading.value = true
   error.value = ''
-  try {
-    // Prefer DB-backed API; fall back to static JSON if API is empty/unavailable.
-    let chartsJson: any = null
-    try {
-      const apiRes = await fetch('/api/charts/data', { cache: 'no-store' })
-      if (apiRes.ok) {
-        const json = await apiRes.json()
-        if (json?.daily?.tracks?.length) chartsJson = json
-      }
-    } catch {
-      /* fall back below */
-    }
-    if (!chartsJson) {
-      const chartsRes = await fetch('/charts/data.json', { cache: 'no-store' })
-      if (!chartsRes.ok) throw new Error('missing')
-      chartsJson = await chartsRes.json()
-    }
-    if (!chartsJson?.daily?.tracks) throw new Error('invalid')
-    data.value = chartsJson
-
+  const remembered = chartsSlot.__mmCharts
+  if (remembered && Date.now() - remembered.at < CHARTS_MEMORY_MS && remembered.data?.radio?.tracks?.length) {
+    data.value = remembered.data
+    loading.value = false
+  }
+  const countriesPromise = (async () => {
     try {
       let meta: any = null
       try {
-        const apiCountries = await fetch('/api/charts/spotify/countries', { cache: 'no-store' })
+        const apiCountries = await fetch('/api/charts/spotify/countries')
         if (apiCountries.ok) meta = await apiCountries.json()
       } catch {
         /* static fallback */
       }
       if (!meta) {
-        const countriesRes = await fetch('/charts/spotify/countries.json', { cache: 'no-store' })
+        const countriesRes = await fetch('/charts/spotify/countries.json')
         const ctype = countriesRes.headers.get('content-type') || ''
         if (countriesRes.ok && ctype.includes('json')) meta = await countriesRes.json()
       }
@@ -876,14 +880,51 @@ onMounted(async () => {
         packedCountries.value = meta.packed || []
       }
     } catch {
-      // Country packs are optional; keep the main charts usable.
+      // Country list is only for the Spotify board.
     }
-
+  })()
+  try {
+    let chartsJson: ChartsData | null = remembered?.data?.daily?.tracks?.length ? remembered.data : null
+    if (!chartsJson) {
+      const packKey = BOARD_PACK_KEY[activeBoard.value] || 'radio'
+      let settled = false
+      void fetch(`/api/charts/board/${packKey}`)
+        .then(async (boardRes) => {
+          if (settled || !boardRes.ok || data.value?.daily?.tracks?.length) return
+          const pack = (await boardRes.json()) as ChartPack
+          if (settled || !pack?.tracks?.length || data.value?.daily?.tracks?.length) return
+          const shell = emptyCharts()
+          shell[packKey] = pack
+          data.value = shell
+          loading.value = false
+        })
+        .catch(() => undefined)
+      try {
+        const apiRes = await fetch('/api/charts/data')
+        if (apiRes.ok) {
+          const json = await apiRes.json()
+          if (json?.daily?.tracks?.length) chartsJson = json
+        }
+      } catch {
+        /* fall back below */
+      }
+      if (!chartsJson) {
+        const chartsRes = await fetch('/charts/data.json')
+        if (!chartsRes.ok) throw new Error('missing')
+        chartsJson = await chartsRes.json()
+      }
+      settled = true
+    }
+    if (!chartsJson?.daily?.tracks) throw new Error('invalid')
+    data.value = chartsJson
+    chartsSlot.__mmCharts = { at: Date.now(), data: chartsJson }
+    loading.value = false
     readUrlState()
-    await loadCountry(countryCode.value)
     syncUrl('replace')
-    void enrichMissingCovers()
     syncChartSeo()
+    void loadCountry(countryCode.value)
+    void enrichMissingCovers()
+    void countriesPromise
   } catch {
     error.value = t(loc.value, 'chartsMissing')
   } finally {

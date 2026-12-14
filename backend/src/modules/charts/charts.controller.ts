@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, NotFoundException, Param, Post } from '@nestjs/common';
 import { ChartsService } from './charts.service';
 
 @Controller('charts')
@@ -8,6 +8,14 @@ export class ChartsController {
   @Get('data')
   getSiteData() {
     return this.charts.getSiteData();
+  }
+
+  @Get('board/:key')
+  getBoard(@Param('key') key: string) {
+    const name = String(key || '').trim().toLowerCase();
+    const allowed = new Set(['daily', 'listeners', 'latest', 'trending', 'insights', 'radio']);
+    if (!allowed.has(name)) throw new NotFoundException('Chart not found.');
+    return this.charts.getBoard(name);
   }
 
   @Get('spotify/countries')

@@ -355,25 +355,24 @@ export class NewsPagesController {
   ) {
     const locale = localeValue === 'es' ? 'es' : 'en';
     const origin = this.origin(req);
-    const resolved = categorySlugForLocale(slug, locale);
-    let catalog: Array<{ slug?: string; name?: string }> = [];
+    const querySlug = categorySlugForLocale(slug, locale);
+    type CategoryCard = FeedCard & {
+      categorySlug?: string;
+      categories?: Array<{ slug?: string; name?: string }>;
+    };
+    let payload: { items?: CategoryCard[]; total?: number } = { items: [] };
     try {
-      catalog = (await this.news.categories(locale)) as typeof catalog;
-    } catch {
-      catalog = [];
-    }
-    const match =
-      catalog.find((item) => item.slug === resolved) ||
-      catalog.find((item) => item.slug === String(slug || '').toLowerCase());
-    const querySlug = String(match?.slug || resolved || '').trim();
-    let payload: { items?: FeedCard[]; total?: number } = { items: [] };
-    try {
-      payload = (await this.news.listPublic({ locale, category: querySlug, page: 1, limit: 24 })) as typeof payload;
+      payload = (await this.news.listPublic({ locale, category: querySlug, page: 1, limit: 18 })) as typeof payload;
     } catch {
       payload = { items: [] };
     }
-    if (!match && !(payload.items || []).length) return this.sendMissing(res);
-    const name = stripHtml(match?.name || querySlug);
+    const rows = payload.items || [];
+    if (!rows.length) return this.sendMissing(res);
+    const named = rows.find(
+      (item) => item.categorySlug === querySlug || item.categories?.some((cat) => cat.slug === querySlug),
+    );
+    const fromTerm = named?.categories?.find((cat) => cat.slug === querySlug)?.name;
+    const name = stripHtml(fromTerm || named?.category || querySlug);
     const enSlug = categorySlugForLocale(querySlug, 'en');
     const esSlug = categorySlugForLocale(querySlug, 'es');
     const path = locale === 'es' ? `/es/categoria/${esSlug}` : `/category/${enSlug}`;
@@ -382,7 +381,7 @@ export class NewsPagesController {
       locale === 'es' ? `Noticias de ${name} en Music Mundial.` : `${name} news on Music Mundial.`,
       DESC_MAX,
     );
-    const cards = this.cards(payload.items, origin, locale, 24);
+    const cards = this.cards(payload.items, origin, locale, 18);
     return this.paint(
       res,
       200,
@@ -475,8 +474,8 @@ export class NewsPagesController {
     const description = locale === 'es' ? spec.descEs : spec.descEn;
     let tracks: ChartTrack[] = [];
     try {
-      const data = (await this.charts.getSiteData()) as Record<string, { tracks?: ChartTrack[] }>;
-      tracks = data?.[spec.key]?.tracks || [];
+      const pack = (await this.charts.getBoard(spec.key)) as { tracks?: ChartTrack[] };
+      tracks = pack?.tracks || [];
     } catch {
       tracks = [];
     }

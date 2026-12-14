@@ -44,6 +44,10 @@ const countLabel = computed(() => {
   const count = total.value.toLocaleString(loc.value === 'en' ? 'en' : 'es')
   return `${count} ${t(loc.value, 'storiesCount')}`
 })
+const categorySlot = globalThis as {
+  __mmCats?: Map<string, { at: number; items: NewsCard[]; total: number }>
+}
+const CATEGORY_MEMORY_MS = 90_000
 const eqBars = Array.from({ length: 48 }, (_, i) => ({
   h: `${18 + Math.round((Math.sin(i * 0.45) + 1) * 25 + ((i * 17) % 28))}px`,
   d: `${0.7 + ((i * 13) % 18) / 10}s`,
@@ -51,13 +55,22 @@ const eqBars = Array.from({ length: 48 }, (_, i) => ({
 }))
 
 async function load(reset = true) {
+  const remembered = reset ? categorySlot.__mmCats?.get(`${loc.value}:${canonSlug.value}:1`) : null
   if (reset) {
     page.value = 1
-    items.value = []
     popular.value = []
     popularLoading.value = true
+    if (remembered && Date.now() - remembered.at < CATEGORY_MEMORY_MS) {
+      items.value = remembered.items
+      total.value = remembered.total
+      loading.value = false
+    } else {
+      items.value = []
+      loading.value = true
+    }
+  } else {
+    loading.value = true
   }
-  loading.value = true
   error.value = ''
   const popularPromise = reset
     ? getNewsPopular({ limit: 5, locale: loc.value }).catch(() => ({ items: [] }))
@@ -71,6 +84,14 @@ async function load(reset = true) {
     })
     total.value = payload.total || 0
     items.value = reset ? payload.items : [...items.value, ...(payload.items || [])]
+    if (reset) {
+      const store = (categorySlot.__mmCats ||= new Map())
+      store.set(`${loc.value}:${canonSlug.value}:1`, {
+        at: Date.now(),
+        items: items.value,
+        total: total.value,
+      })
+    }
     if (reset) {
       applyNewsSeo({
         type: 'website',

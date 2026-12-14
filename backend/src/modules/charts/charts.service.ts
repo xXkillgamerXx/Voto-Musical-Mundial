@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { createHash, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 
 type TrackInput = Record<string, unknown>;
 
@@ -40,12 +41,59 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
+const CHARTS_CACHE_SECONDS = 300;
+const CHARTS_SITE_KEY = 'cache:charts:site';
+const CHARTS_COUNTRIES_KEY = 'cache:charts:countries';
+
 @Injectable()
 export class ChartsService {
+  private readonly memoryCache = new Map<string, { at: number; value: unknown }>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly redis: RedisService,
   ) {}
+
+  private async readCache<T>(key: string): Promise<T | null> {
+    const local = this.memoryCache.get(key);
+    if (local && Date.now() - local.at < CHARTS_CACHE_SECONDS * 1000) return local.value as T;
+    try {
+      const raw = await this.redis.client.get(key);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as T;
+      this.memoryCache.set(key, { at: Date.now(), value: parsed });
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  private async writeCache(key: string, value: unknown) {
+    this.memoryCache.set(key, { at: Date.now(), value });
+    try {
+      await this.redis.client.set(key, JSON.stringify(value), 'EX', CHARTS_CACHE_SECONDS);
+    } catch {
+      // The in-process copy still serves this API.
+    }
+  }
+
+  private boardCacheKey(boardKey: string) {
+    return `cache:charts:board:${boardKey}`;
+  }
+
+  private async clearChartsCache() {
+    this.memoryCache.clear();
+    try {
+      await this.redis.client.del(
+        CHARTS_SITE_KEY,
+        CHARTS_COUNTRIES_KEY,
+        ...['daily', 'listeners', 'latest', 'trending', 'insights', 'radio'].map((key) => this.boardCacheKey(key)),
+      );
+    } catch {
+      // Next read rebuilds the cache.
+    }
+  }
 
   assertIngestSecret(provided?: string) {
     const expected = String(this.config.get<string>('CHARTS_INGEST_SECRET') || '').trim();
@@ -208,6 +256,7 @@ export class ChartsService {
       });
     }
 
+    await this.clearChartsCache();
     return { ok: true, ingested: results.length, results };
   }
 
@@ -284,6 +333,30 @@ export class ChartsService {
   }
 
   async getSiteData() {
+    const cached = await this.readCache<Record<string, unknown>>(CHARTS_SITE_KEY);
+    if (cached && Array.isArray((cached.radio as { tracks?: unknown[] } | undefined)?.tracks)) return cached;
+    const fresh = await this.loadSiteData();
+    await this.writeCache(CHARTS_SITE_KEY, fresh);
+    return fresh;
+  }
+
+  /** One board for the first HTML of a chart URL. Uses the full cache when it already exists. */
+  async getBoard(boardKey: string) {
+    const key = String(boardKey || '').trim();
+    const site = await this.readCache<Record<string, unknown>>(CHARTS_SITE_KEY);
+    if (site && site[key]) return site[key];
+    const cached = await this.readCache<unknown>(this.boardCacheKey(key));
+    if (cached) return cached;
+    const board = await this.prisma.chartBoard.findUnique({
+      where: { boardKey_code: { boardKey: key, code: 'global' } },
+      include: { tracks: { orderBy: { position: 'asc' } } },
+    });
+    const pack = board ? this.boardToPack(board) : { tracks: [] };
+    await this.writeCache(this.boardCacheKey(key), pack);
+    return pack;
+  }
+
+  private async loadSiteData() {
     const keys = ['daily', 'listeners', 'latest', 'trending', 'insights', 'radio'];
     const boards = await this.prisma.chartBoard.findMany({
       where: {
@@ -327,6 +400,14 @@ export class ChartsService {
   }
 
   async getCountriesMeta() {
+    const cached = await this.readCache<Record<string, unknown>>(CHARTS_COUNTRIES_KEY);
+    if (cached && Array.isArray(cached.available)) return cached;
+    const fresh = await this.loadCountriesMeta();
+    await this.writeCache(CHARTS_COUNTRIES_KEY, fresh);
+    return fresh;
+  }
+
+  private async loadCountriesMeta() {
     const metaBoard = await this.prisma.chartBoard.findUnique({
       where: { boardKey_code: { boardKey: 'countries', code: 'meta' } },
     });

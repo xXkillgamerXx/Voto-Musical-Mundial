@@ -385,13 +385,14 @@ export class NewsService {
     return `cache:news:home:${locale}`;
   }
 
+  private readonly listMemory = new Map<string, { at: number; value: unknown }>();
+
   private async invalidateHomeCache(locale?: NewsLocale) {
+    this.listMemory.clear();
     try {
-      if (locale) {
-        await this.redis.client.del(this.homeCacheKey(locale));
-        return;
-      }
-      await this.redis.client.del(this.homeCacheKey('es'), this.homeCacheKey('en'));
+      const listKeys = await this.redis.client.keys('cache:news:list:*');
+      const homeKeys = locale ? [this.homeCacheKey(locale)] : [this.homeCacheKey('es'), this.homeCacheKey('en')];
+      if (listKeys.length || homeKeys.length) await this.redis.client.del(...homeKeys, ...listKeys);
     } catch {
       // Best-effort: stale home is OK until TTL expires.
     }
@@ -404,14 +405,39 @@ export class NewsService {
     const category = normalizeSlug(input.category);
     const q = String(input.q || '').trim();
     const author = normalizeSlug(input.author);
+    const cacheKey = !q && !author ? `cache:news:list:${locale}:${category || '_'}:${page}:${limit}` : '';
+    if (cacheKey) {
+      const local = this.listMemory.get(cacheKey);
+      if (local && Date.now() - local.at < 90_000) return local.value;
+      try {
+        const cached = await this.redis.client.get(cacheKey);
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          this.listMemory.set(cacheKey, { at: Date.now(), value: parsed });
+          return parsed;
+        }
+      } catch {
+        // Read MySQL if Redis is down.
+      }
+    }
     const { items, total } = await this.loadPosts(locale, {
       page,
       limit,
       category,
       q,
       authorSlug: author,
+      skipAuthors: true,
     });
-    return serialize({ page, limit, total, items });
+    const payload = serialize({ page, limit, total, items });
+    if (cacheKey) {
+      this.listMemory.set(cacheKey, { at: Date.now(), value: payload });
+      try {
+        await this.redis.client.set(cacheKey, JSON.stringify(payload), 'EX', 90);
+      } catch {
+        // The in-process copy still serves this API.
+      }
+    }
+    return payload;
   }
 
   async home(localeValue?: string) {
@@ -2826,6 +2852,7 @@ export class NewsService {
       authorSlug?: string;
       tag?: string;
       order?: 'date' | 'comments';
+      skipAuthors?: boolean;
     },
   ) {
     const slugs = (input.slugs?.length ? input.slugs : input.category ? [input.category] : []).filter(Boolean);
@@ -2842,7 +2869,16 @@ export class NewsService {
       where.push('u.user_nicename = ?');
       params.push(input.authorSlug);
     }
-    if (slugs.length) {
+    const tag = String(input.tag || '').trim().toLowerCase();
+    const singleCategory =
+      slugs.length === 1 &&
+      !tag &&
+      !input.q &&
+      !input.authorSlug &&
+      !input.authorId &&
+      !input.excludeId &&
+      input.order !== 'comments';
+    if (slugs.length && !singleCategory) {
       where.push(`EXISTS (
         SELECT 1 FROM wpgn_term_relationships tr
         JOIN wpgn_term_taxonomy tt ON tt.term_taxonomy_id = tr.term_taxonomy_id AND tt.taxonomy = 'category'
@@ -2851,7 +2887,6 @@ export class NewsService {
       )`);
       params.push(...slugs);
     }
-    const tag = String(input.tag || '').trim().toLowerCase();
     if (tag) {
       where.push(`EXISTS (
         SELECT 1 FROM wpgn_term_relationships tr
@@ -2867,25 +2902,64 @@ export class NewsService {
     }
     const whereSql = where.join(' AND ');
     const offset = (input.page - 1) * input.limit;
-    const rows = await this.mysql.query<PostRow>(
-      locale,
-      `${this.postSelect(input.light !== false)} WHERE ${whereSql} ORDER BY ${input.order === 'comments' ? 'p.comment_count DESC, p.post_date DESC' : 'p.post_date DESC'} LIMIT ? OFFSET ?`,
-      [...params, input.limit, offset],
-    );
-    const cats = await this.categoriesFor(locale, rows.map((row) => row.ID));
-    const items = await this.withAuthors(
-      locale,
-      rows.map((row) => toCard(row, cats.get(row.ID) || [], locale)),
-    );
+    let rows: PostRow[] = [];
+    let countRows: Array<{ total: number }> = [];
+    let categoryTerms: Awaited<ReturnType<NewsService['categoriesFor']>> | null = null;
+    if (singleCategory) {
+      const idFrom = `FROM wpgn_terms tcat
+        JOIN wpgn_term_taxonomy ttcat ON ttcat.term_id = tcat.term_id AND ttcat.taxonomy = 'category' AND tcat.slug = ?
+        JOIN wpgn_term_relationships trcat ON trcat.term_taxonomy_id = ttcat.term_taxonomy_id
+        JOIN wpgn_posts p ON p.ID = trcat.object_id`;
+      const [idRows, totals] = await Promise.all([
+        this.mysql.query<{ ID: number }>(
+          locale,
+          `SELECT p.ID ${idFrom} WHERE ${whereSql} ORDER BY p.post_date DESC LIMIT ? OFFSET ?`,
+          [slugs[0], ...params, input.limit, offset],
+        ),
+        input.skipCount
+          ? Promise.resolve([] as Array<{ total: number }>)
+          : this.mysql.query<{ total: number }>(
+              locale,
+              `SELECT COUNT(*) AS total ${idFrom} WHERE ${whereSql}`,
+              [slugs[0], ...params],
+            ),
+      ]);
+      countRows = totals;
+      const ids = idRows.map((row) => Number(row.ID)).filter((id) => id > 0);
+      if (ids.length) {
+        const [fetched, termMap] = await Promise.all([
+          this.mysql.query<PostRow>(
+            locale,
+            `${this.postSelect(input.light !== false)} WHERE p.ID IN (${ids.map(() => '?').join(', ')})`,
+            ids,
+          ),
+          this.categoriesFor(locale, ids),
+        ]);
+        categoryTerms = termMap;
+        const byId = new Map(fetched.map((row) => [Number(row.ID), row]));
+        rows = ids.map((id) => byId.get(id)).filter((row): row is PostRow => Boolean(row));
+      }
+    } else {
+      const countFrom = input.authorSlug
+        ? 'FROM wpgn_posts p LEFT JOIN wpgn_users u ON u.ID = p.post_author'
+        : 'FROM wpgn_posts p';
+      const [fetched, totals] = await Promise.all([
+        this.mysql.query<PostRow>(
+          locale,
+          `${this.postSelect(input.light !== false)} WHERE ${whereSql} ORDER BY ${input.order === 'comments' ? 'p.comment_count DESC, p.post_date DESC' : 'p.post_date DESC'} LIMIT ? OFFSET ?`,
+          [...params, input.limit, offset],
+        ),
+        input.skipCount
+          ? Promise.resolve([] as Array<{ total: number }>)
+          : this.mysql.query<{ total: number }>(locale, `SELECT COUNT(*) AS total ${countFrom} WHERE ${whereSql}`, params),
+      ]);
+      rows = fetched;
+      countRows = totals;
+    }
+    const cats = categoryTerms || (await this.categoriesFor(locale, rows.map((row) => row.ID)));
+    const cards = rows.map((row) => toCard(row, cats.get(row.ID) || [], locale));
+    const items = input.skipAuthors ? cards : await this.withAuthors(locale, cards);
     if (input.skipCount) return { total: items.length, items };
-    const countFrom = input.authorSlug
-      ? 'FROM wpgn_posts p LEFT JOIN wpgn_users u ON u.ID = p.post_author'
-      : 'FROM wpgn_posts p';
-    const countRows = await this.mysql.query<{ total: number }>(
-      locale,
-      `SELECT COUNT(*) AS total ${countFrom} WHERE ${whereSql}`,
-      params,
-    );
     return {
       total: Number(countRows[0]?.total || 0),
       items,
