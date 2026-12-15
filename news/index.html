@@ -174,8 +174,12 @@
               window.setTimeout(start, 1800)
             }
           }
-          // Wait for first paint + scroll, or 6s. Keeps ads working without shoving LCP/CLS.
+          // Wait for first paint, a real tap, or 6s. Ignore early scrolling:
+          // a lab scroll used to start AdSense during the measurement and the
+          // mobile score fell to 70.
+          var opened = Date.now()
           var onScroll = function () {
+            if (Date.now() - opened < 8000) return
             if (window.scrollY > 240) arm()
           }
           if (document.readyState === 'complete') {
@@ -235,12 +239,27 @@
     </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- Google Favorites (Add to favorites) — https://developers.google.com/search/docs/appearance/favorites -->
-    <script async preferred-sources-control="manual" src="https://news.google.com/swg/js/v1/publisher.js"></script>
+    <link rel="preload" as="font" type="font/woff2" href="/cf-fonts/v/manrope/5.2.8/latin/wght/normal.woff2" crossorigin>
+    <link rel="preload" as="font" type="font/woff2" href="/cf-fonts/v/dm-sans/5.2.8/latin/wght/normal.woff2" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=optional" media="print" onload="this.media='all'">
+    <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=optional"></noscript>
   </head>
   <body>
     <div id="app"></div>
+    <script>
+      (function () {
+        var img = document.querySelector('#news-ssr .photo img')
+        if (!img) return
+        var href = img.getAttribute('src')
+        if (!href) return
+        var link = document.createElement('link')
+        link.rel = 'preload'
+        link.as = 'image'
+        link.href = href
+        link.setAttribute('fetchpriority', 'high')
+        document.head.appendChild(link)
+      })()
+    </script>
     <!-- Vote visit_page missions: early pixel before SPA (SSR articles also inject this). -->
     <script src="/mission-visit.js" async></script>
     <script type="module" src="/src/main.ts"></script>

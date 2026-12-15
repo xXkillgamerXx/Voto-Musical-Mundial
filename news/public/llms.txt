@@ -1,0 +1,23 @@
+# Music Mundial
+
+> Music Mundial publishes music, K-POP and entertainment news in English and Spanish, plus weekly charts for Spotify, radio and YouTube.
+
+## English
+
+- [Home](https://www.musicmundial.com/): latest entertainment news
+- [K-POP](https://www.musicmundial.com/kpop): K-POP headlines
+- [Spotify daily chart](https://www.musicmundial.com/charts/spotify-daily/): most streamed songs today
+- [Radio chart](https://www.musicmundial.com/charts/radio/): most played songs on US radio this week
+- [English RSS](https://www.musicmundial.com/feed): latest articles
+- [Sitemap](https://www.musicmundial.com/sitemap_index.xml): public English pages
+
+## Español
+
+- [Portada](https://www.musicmundial.com/es): noticias de música y entretenimiento
+- [K-POP](https://www.musicmundial.com/es/kpop): noticias de K-POP
+- [Viral](https://www.musicmundial.com/es/categoria/viral): noticias virales
+- [Celebridades](https://www.musicmundial.com/es/categoria/celebridades): celebridades
+- [Ranking Spotify](https://www.musicmundial.com/es/charts/spotify-daily/): canciones más escuchadas hoy
+- [Ranking de radio](https://www.musicmundial.com/es/charts/radio/): canciones más tocadas esta semana
+- [RSS en español](https://www.musicmundial.com/es/feed): últimas noticias
+- [Mapa del sitio](https://www.musicmundial.com/es/sitemap_index.xml): páginas públicas en español

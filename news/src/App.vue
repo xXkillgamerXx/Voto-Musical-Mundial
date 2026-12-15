@@ -3,9 +3,9 @@ import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, 
 import CookieConsentBanner from '../../src/components/CookieConsentBanner.vue'
 import CatsCard from './components/CatsCard.vue'
 import NavIcon from './components/NavIcon.vue'
-import NewsArticle from './components/NewsArticle.vue'
+const NewsArticle = defineAsyncComponent(() => import('./components/NewsArticle.vue'))
 import { FORUM_BOARDS, forumCover } from './lib/forum'
-import { hasSsrShell, markNewsSpaReady, startSsrHandoff } from './lib/ssrHandoff'
+import { handoffWhenImageReady, hasSsrShell, markNewsSpaReady, startSsrHandoff } from './lib/ssrHandoff'
 
 const AuthDialog = defineAsyncComponent(() => import('./components/AuthDialog.vue'))
 const NewsAdminPage = defineAsyncComponent(() => import('./components/NewsAdminPage.vue'))
@@ -24,6 +24,7 @@ import {
   categoryHref,
   coverErrorFallback,
   coverOf,
+  uploadSrcSet,
   FORUM_ENABLED,
   formatNewsDate,
   isForumPath,
@@ -36,7 +37,7 @@ import {
 import { ensureLocalePath, localeFromPath, swapLocalePath, voteHref, withLocale, withPageCacheBuster, type SiteLocale } from './lib/locale'
 import { trackCurrentPage } from './lib/analytics'
 import { reportMissionPageVisit, showMissionNotice } from './lib/missionVisit'
-import { getStoredPushToken, isPushSupported, requestAndRegisterPushToken } from '../../src/services/firebasePush'
+const loadPush = () => import('../../src/services/firebasePush')
 import { applyHomeSeo, applyPrivateSeo } from './lib/seo'
 import { newsRouteState } from './lib/route-state'
 import { getTheme, toggleTheme as flipTheme, type SiteTheme } from './lib/theme'
@@ -67,6 +68,7 @@ const navSearchInput = ref<HTMLInputElement | null>(null)
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 let analyticsTimer: ReturnType<typeof setTimeout> | null = null
 const slide = ref(0)
+const slideMoved = ref(false)
 const catPage = ref(0)
 const catSize = ref(4)
 const newsPage = ref<NewsPage>(parseNewsPage())
@@ -280,6 +282,28 @@ function applyHomeFeed(feed: Record<string, any> | null | undefined, locale: Sit
   homeFeedLocale.value = locale
 }
 
+const BOOT_FEED_TTL_MS = 5 * 60 * 1000
+let bootFeedLocale: SiteLocale | null = null
+
+function hydrateHomeFromBoot(locale: SiteLocale): boolean {
+  const node = document.getElementById('news-home-feed')
+  if (!node) return false
+  node.remove()
+  try {
+    const boot = JSON.parse(node.textContent || '{}')
+    const feed = boot?.feed
+    if (boot?.locale !== locale || Date.now() - Number(boot?.at || 0) > BOOT_FEED_TTL_MS) return false
+    if (!feed?.spotlight?.length && !feed?.cards?.length) return false
+    applyHomeFeed(feed, locale)
+    writeLocalCache(homeCacheKey(locale), feed)
+    homeReady.value = true
+    bootFeedLocale = locale
+    return true
+  } catch {
+    return false
+  }
+}
+
 function hydrateHomeFromCache(locale: SiteLocale): boolean {
   const cached = readLocalCache<Record<string, any>>(homeCacheKey(locale), HOME_CACHE_TTL_MS)
   if (!cached || (!cached.spotlight?.length && !cached.cards?.length)) return false
@@ -291,6 +315,13 @@ function hydrateHomeFromCache(locale: SiteLocale): boolean {
 async function loadHomeFeed(force = false) {
   if (newsPage.value.name !== 'home') return
   const locale = newsPage.value.locale
+  if (bootFeedLocale === locale && homeFeedLocale.value === locale) {
+    bootFeedLocale = null
+    await nextTick()
+    bindRise()
+    return
+  }
+  bootFeedLocale = null
   if (!force && homeFeedLocale.value === locale && homeReady.value) return
   if (homeFeedLocale.value !== locale || (!slides.value.length && !homeCards.value.length)) {
     hydrateHomeFromCache(locale)
@@ -360,6 +391,26 @@ function syncNewsPage(opts?: { keepScroll?: boolean }) {
   }
 }
 
+function ssrHeroSlide() {
+  if (typeof document === 'undefined' || newsPage.value.name !== 'home') return null
+  const img = document.querySelector<HTMLImageElement>('#news-ssr .photo img')
+  const image = img?.getAttribute('src') || ''
+  if (!img || !image) return null
+  const card = img.closest('a')
+  const title = card?.querySelector('h3')?.textContent?.trim() || img.alt || ''
+  if (!title) return null
+  return {
+    tag: card?.querySelector('.category')?.textContent?.trim() || '',
+    title,
+    text: card?.querySelector('p')?.textContent?.trim() || '',
+    date: card?.querySelector('time')?.textContent?.trim() || '',
+    image,
+    alt: img.alt || title,
+    href: card?.getAttribute('href') || '/',
+  }
+}
+
+const ssrHero = ssrHeroSlide()
 const slides = ref<Array<{
   tag: string
   title: string
@@ -368,7 +419,7 @@ const slides = ref<Array<{
   image: string
   alt: string
   href?: string
-}>>([])
+}>>(ssrHero ? [ssrHero] : [])
 const currentSlide = computed(() => slides.value[slide.value] || slides.value[0]!)
 const categories = ref<Array<{ href: string; image: string; title: string; sub: string; icon: string; tone: string }>>([])
 
@@ -406,6 +457,7 @@ function startSlides() {
 
 function stepSlide(direction: number, manual = false) {
   if (!slides.value.length) return
+  slideMoved.value = true
   slide.value = (slide.value + direction + slides.value.length) % slides.value.length
   if (manual) startSlides()
 }
@@ -467,6 +519,7 @@ onMounted(() => {
   const listing = newsPage.value.name === 'home' || newsPage.value.name === 'category' || newsPage.value.name === 'tag' || newsPage.value.name === 'charts'
   if (newsPage.value.name === 'article' || newsPage.value.name === 'author' || (listing && hasSsrShell())) startSsrHandoff()
   else markNewsSpaReady()
+  if (newsPage.value.name === 'home' && homeReady.value) void nextTick(() => handoffWhenImageReady('.spotlight img'))
   startSlides()
   syncCatSize()
   startCats()
@@ -522,7 +575,7 @@ const socialStories = ref<Story[]>([])
 const interviewStories = ref<Story[]>([])
 
 if (newsPage.value.name === 'home') {
-  hydrateHomeFromCache(newsPage.value.locale)
+  if (!hydrateHomeFromBoot(newsPage.value.locale)) hydrateHomeFromCache(newsPage.value.locale)
 }
 const homePending = computed(() => newsPage.value.name === 'home' && !homeReady.value && !slides.value.length && !homeCards.value.length)
 const showHomeSkeleton = useDelayedLoading(homePending, 400)
@@ -582,6 +635,7 @@ async function loadInbox() {
 
 async function syncPushState() {
   try {
+    const { isPushSupported, getStoredPushToken } = await loadPush()
     pushSupported.value = await isPushSupported()
     pushEnabled.value =
       typeof Notification !== 'undefined' &&
@@ -597,6 +651,7 @@ async function enableNewsPush() {
   pushBusy.value = true
   pushFeedback.value = ''
   try {
+    const { requestAndRegisterPushToken } = await loadPush()
     const result = await requestAndRegisterPushToken()
     if (result?.ok) {
       pushEnabled.value = true
@@ -739,6 +794,7 @@ type AuthUser = {
 
 const currentUser = ref<AuthUser>(null)
 const authOpen = ref(false)
+const authMounted = ref(false)
 const authMode = ref<'login' | 'register'>('login')
 const accountOpen = ref(false)
 const avatarFailed = ref(false)
@@ -768,6 +824,7 @@ const avatarSrc = computed(() => currentUser.value?.photoUrl || currentUser.valu
 
 function openAuth(mode: 'login' | 'register') {
   authMode.value = mode
+  authMounted.value = true
   authOpen.value = true
   accountOpen.value = false
   closeMenu()
@@ -1275,8 +1332,8 @@ onUnmounted(() => {
     <div v-else-if="!homeReady && !slides.length && !homeCards.length" class="home-wait" aria-hidden="true"></div>
     <template v-else>
     <div class="container home-grid">
-        <article v-if="currentSlide" class="spotlight rise" @mouseenter="stopSlides" @mouseleave="startSlides">
-          <img :key="slide" :src="currentSlide.image" :alt="currentSlide.alt" decoding="async" fetchpriority="high" @error="coverErrorFallback" />
+        <article v-if="currentSlide" class="spotlight" :class="{ sliding: slideMoved }" @mouseenter="stopSlides" @mouseleave="startSlides">
+          <img :key="slide" :src="currentSlide.image" :srcset="uploadSrcSet(currentSlide.image) || undefined" sizes="(max-width: 900px) 100vw, 720px" :alt="currentSlide.alt" decoding="async" fetchpriority="high" @error="coverErrorFallback" />
           <div :key="slide" class="spotlight-copy">
             <span class="chip">{{ currentSlide.tag }}</span>
             <h1>{{ currentSlide.title }}</h1>
@@ -1291,15 +1348,15 @@ onUnmounted(() => {
           </div>
         </article>
 
-        <section class="home-latest rise">
+        <section class="home-latest">
           <div class="home-latest-head">
             <h2>{{ txt('latestNews') }}</h2>
             <a :href="categoryHref(siteLocale, 'noticias')">{{ txt('seeAllArrow') }}</a>
           </div>
           <div class="home-cards">
-            <a v-for="card in homeCards" :key="card.title" class="mini-card" :href="postHref(card)">
+            <a v-for="(card, index) in homeCards" :key="card.title" class="mini-card" :href="postHref(card)">
               <div class="mini-card-photo">
-                <img :src="card.image" :alt="card.alt" loading="lazy" decoding="async" @error="coverErrorFallback" />
+                <img :src="card.image" :alt="card.alt" :loading="index < 2 ? 'eager' : 'lazy'" :fetchpriority="index === 0 ? 'high' : 'auto'" decoding="async" @error="coverErrorFallback" />
                 <span class="tag-row">
                   <span v-for="tag in card.tags" :key="tag" class="pill">{{ tag }}</span>
                 </span>
@@ -1310,7 +1367,7 @@ onUnmounted(() => {
           </div>
         </section>
 
-      <aside class="home-rail rise">
+      <aside class="home-rail">
         <section class="trend-card">
           <div class="trend-head">
             <h2>
@@ -1462,7 +1519,10 @@ onUnmounted(() => {
         <span class="cats-wave"></span>
         <span class="cats-wave two"></span>
         <span class="cats-dots"></span>
-        <img class="cats-phones" src="/images/headphones.png" alt="" />
+        <picture>
+          <source media="(max-width: 550px)" srcset="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+          <img class="cats-phones" src="/images/headphones.webp" alt="" width="560" height="560" decoding="async" loading="lazy" />
+        </picture>
       </div>
       <div class="container">
         <div class="cats-head">
@@ -1672,7 +1732,7 @@ onUnmounted(() => {
     </div>
   </footer>
 
-  <AuthDialog :open="authOpen" :mode="authMode" :locale="siteLocale" @close="closeAuth" @mode="authMode = $event" />
+  <AuthDialog v-if="authMounted" :open="authOpen" :mode="authMode" :locale="siteLocale" @close="closeAuth" @mode="authMode = $event" />
   <CookieConsentBanner :locale="siteLocale" />
   </template>
 </template>

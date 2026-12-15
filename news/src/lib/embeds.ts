@@ -485,3 +485,36 @@ export const loadTwitterEmbeds = (root?: ParentNode | null) => {
   }
   document.body.appendChild(script)
 }
+
+/**
+ * Article pages: X's widget pulls about 2 MB of script and keeps a phone busy
+ * for 3 s. It waits for the reader's first scroll or tap, then for a tweet to
+ * come near the screen. A page that is only opened never pays for it.
+ */
+export const loadTwitterEmbedsWhenVisible = (root?: ParentNode | null) => {
+  if (typeof document === 'undefined') return
+  const scope = root || document
+  const tweets = Array.from((scope as ParentNode).querySelectorAll?.('.twitter-tweet') || [])
+  if (!tweets.length) return
+  const watch = () => {
+    if (typeof IntersectionObserver === 'undefined') {
+      loadTwitterEmbeds(root)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return
+        observer.disconnect()
+        loadTwitterEmbeds(root)
+      },
+      { rootMargin: '600px 0px' },
+    )
+    for (const tweet of tweets) observer.observe(tweet)
+  }
+  const events = ['scroll', 'pointerdown', 'touchstart', 'keydown'] as const
+  const start = () => {
+    for (const name of events) window.removeEventListener(name, start)
+    watch()
+  }
+  for (const name of events) window.addEventListener(name, start, { once: true, passive: true })
+}

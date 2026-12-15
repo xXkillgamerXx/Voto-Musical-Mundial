@@ -244,6 +244,7 @@ export class NewsShareController {
             excerpt: escapeHtml(clip(stripHtml(article?.excerpt || ''), 280)),
             author: escapeHtml(author),
             authorHref: authorHref ? escapeHtml(authorHref.startsWith('http') ? authorHref : authorHref) : '',
+            authorImage: authorImage ? escapeHtml(authorImage) : '',
             byLabel: locale === 'es' ? 'Por' : 'By',
             publishedLabel: escapeHtml(formatArticleDate(String(article?.publishedAt || ''), locale)),
             publishedIso: published,

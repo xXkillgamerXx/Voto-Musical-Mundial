@@ -54,6 +54,7 @@ watch(
       errorMessage.value = 'El enlace para restablecer la contraseña no es válido o ya expiró.'
     }
   },
+  { immediate: true },
 )
 
 const close = () => emit('close')

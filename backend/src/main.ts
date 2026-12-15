@@ -6,6 +6,7 @@ import * as cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { join } from 'path';
 import { AppModule } from './app.module';
+import { resizedUpload } from './common/resized-upload';
 import { assertSecurityConfig, resolveCorsOrigins } from './common/security-config';
 
 async function bootstrap() {
@@ -21,11 +22,13 @@ async function bootstrap() {
   app.useBodyParser('json', { limit: '5mb' });
   app.useBodyParser('urlencoded', { limit: '5mb', extended: true });
   app.use((req, res, next) => {
-    if (/\/news\/(sitemaps|feed|share)(\/|$)/.test(req.path || '')) return next();
+    if (/\/news\/(sitemaps|feed|share|page)(\/|$)/.test(req.path || '')) return next();
     return helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } })(req, res, next);
   });
   app.use(cookieParser());
-  app.useStaticAssets(join(process.cwd(), 'uploads'), { prefix: '/uploads/' });
+  const uploadsRoot = join(process.cwd(), 'uploads');
+  app.use(resizedUpload(uploadsRoot));
+  app.useStaticAssets(uploadsRoot, { prefix: '/uploads/' });
   app.enableCors({
     origin: corsOrigins,
     credentials: true,

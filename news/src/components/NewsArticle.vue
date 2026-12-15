@@ -4,9 +4,9 @@ import { onStoredAuthChange } from '../../../src/services/api/client'
 import { getNewsPopular, getNewsPost, getNewsPosts } from '../../../src/services/api/newsApi'
 import { isStoredAdminUser } from '../../../src/utils/suppressPageAds'
 import { t } from '../lib/copy'
-import { expandNewsEmbeds, hydrateYoutubeEmbeds, loadTwitterEmbeds, youtubeVideoIds } from '../lib/embeds'
+import { expandNewsEmbeds, hydrateYoutubeEmbeds, loadTwitterEmbedsWhenVisible, youtubeVideoIds } from '../lib/embeds'
 import { withLocale } from '../lib/locale'
-import { categoryHref, coverErrorFallback, coverOf, formatNewsDate, tagHref, type NewsCard } from '../lib/news'
+import { categoryHref, coverErrorFallback, coverOf, sizedUpload, uploadSrcSet, formatNewsDate, tagHref, type NewsCard } from '../lib/news'
 import { newsRouteState } from '../lib/route-state'
 import { applyHomeSeo, applyNewsSeo } from '../lib/seo'
 import { readMemoryCache, useDelayedLoading, writeMemoryCache } from '../lib/smartLoader'
@@ -221,7 +221,7 @@ watch(bodyHtml, async () => {
   await nextTick()
   document.querySelectorAll('.article-body').forEach((node) => {
     hydrateYoutubeEmbeds(node)
-    loadTwitterEmbeds(node)
+    loadTwitterEmbedsWhenVisible(node)
   })
 })
 </script>
@@ -278,14 +278,14 @@ watch(bodyHtml, async () => {
         <h1>{{ post.title }}</h1>
         <h2 v-if="post.dek" class="article-dek">{{ post.dek }}</h2>
         <figure v-if="post.coverUrl" class="article-cover">
-          <img :src="coverOf(post, '/images/jungkook-hero.jpg', 'hero')" :alt="post.coverAlt || post.title" width="1600" height="900" fetchpriority="high" decoding="async" @error="coverErrorFallback" />
+          <img :src="coverOf(post, '/images/jungkook-hero.jpg', 'hero')" :srcset="uploadSrcSet(post.coverUrl) || undefined" sizes="(max-width: 900px) 100vw, 820px" :alt="post.coverAlt || post.title" width="1600" height="900" fetchpriority="high" decoding="async" @error="coverErrorFallback" />
           <figcaption v-if="post.coverCaption">{{ post.coverCaption }}</figcaption>
         </figure>
         <div class="article-meta-row">
           <p class="article-meta">
             <span class="article-by">
               <span class="article-author-avatar" aria-hidden="true">
-                <img v-if="post.authorPhotoUrl" :src="post.authorPhotoUrl" :alt="''" />
+                <img v-if="post.authorPhotoUrl" :src="sizedUpload(post.authorPhotoUrl, 96)" :alt="''" width="28" height="28" decoding="async" fetchpriority="low" />
                 <span v-else class="ph">{{ (post.authorName || t(loc, 'staff') || 'A').slice(0, 1) }}</span>
               </span>
               {{ t(loc, 'byAuthor') }}
@@ -294,7 +294,7 @@ watch(bodyHtml, async () => {
                 :name="post.authorName || t(loc, 'staff')"
                 :href="post.authorHref || (post.authorUsername ? withLocale(`/user/${post.authorUsername}`, loc) : '')"
                 :photo-url="post.authorPhotoUrl"
-                :bio="post.authorBio"
+                :bio="post.authorShortBio || post.authorBio"
                 :post-count="post.authorPostCount"
               />
             </span>

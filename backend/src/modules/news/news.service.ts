@@ -3136,7 +3136,8 @@ export class NewsService {
        WHERE tr.object_id = p.ID) AS article_terms,
       (SELECT meta_value FROM wpgn_postmeta WHERE post_id = p.ID AND meta_key = '_vmm_sources' LIMIT 1) AS article_sources,
       (SELECT meta_value FROM wpgn_postmeta WHERE post_id = p.ID AND meta_key = '_vmm_alt_slug' LIMIT 1) AS article_alt,
-      (SELECT meta_value FROM wpgn_postmeta WHERE post_id = p.ID AND meta_key = '_vmm_attachments' LIMIT 1) AS article_attachments`;
+      (SELECT meta_value FROM wpgn_postmeta WHERE post_id = p.ID AND meta_key = '_vmm_attachments' LIMIT 1) AS article_attachments,
+      (SELECT meta_value FROM wpgn_usermeta WHERE user_id = p.post_author AND meta_key = 'vmm_avatar' LIMIT 1) AS author_avatar`;
   }
 
   private async lookupArticle(locale: NewsLocale, slug: string) {
@@ -3148,6 +3149,7 @@ export class NewsService {
         article_sources?: string | null;
         article_alt?: string | null;
         article_attachments?: string | null;
+        author_avatar?: string | null;
       }
     >(
       locale,
@@ -3199,6 +3201,7 @@ export class NewsService {
       article_sources?: string | null;
       article_alt?: string | null;
       article_attachments?: string | null;
+      author_avatar?: string | null;
     },
   ) {
     const other = this.otherLocale(locale);
@@ -3255,21 +3258,52 @@ export class NewsService {
       attachments = [];
     }
     const card = toCard(post, categories, locale);
+    const storedAvatar = String(post.author_avatar || '').trim();
     const alt = String(meta.get('_vmm_alt_slug') || '').trim();
     const commentsMode =
       settings.commentsEnabled === false ? 'disabled' : card.commentsMode;
+
+    let authorBio = '';
+    let authorShortBio = '';
+    let authorJobTitle = '';
+    let authorWebsite = '';
+    let authorSocials: AuthorSocials = {};
+    let authorSameAs: string[] = [];
+    let authorPostCount = 0;
+    let authorPhotoUrl = storedAvatar || card.authorPhotoUrl || '';
+    const authorKey = String(card.authorSlug || post.author_nicename || '').trim();
+    if (authorKey) {
+      try {
+        const profile = await this.authorProfile(locale, authorKey);
+        if (profile) {
+          authorBio = String(profile.bio || '').trim();
+          authorShortBio = String(profile.shortBio || '').trim();
+          authorJobTitle = String(profile.jobTitle || '').trim();
+          authorWebsite = String(profile.website || '').trim();
+          authorSocials = profile.socials || {};
+          authorSameAs = Array.isArray(profile.sameAs) ? profile.sameAs : [];
+          authorPostCount = Number(profile.postCount || 0);
+          if (!storedAvatar && profile.photoUrl) {
+            authorPhotoUrl = profile.photoUrl;
+          }
+        }
+      } catch {
+        // Keep empty author extras if profile lookup fails.
+      }
+    }
+
     return serialize({
       ...card,
       commentsMode,
       dek: String(post.post_excerpt || '').trim(),
-      authorBio: '',
-      authorShortBio: '',
-      authorJobTitle: '',
-      authorSameAs: [] as string[],
-      authorWebsite: '',
-      authorSocials: {},
-      authorPhotoUrl: card.authorPhotoUrl || '',
-      authorPostCount: 0,
+      authorBio,
+      authorShortBio: authorShortBio || clipPlain(authorBio, 300),
+      authorJobTitle,
+      authorSameAs,
+      authorWebsite,
+      authorSocials,
+      authorPhotoUrl,
+      authorPostCount,
       sources: parseArticleSources(meta.get('_vmm_sources')),
       content: replaceRelatedShortcodes(
         ensureImageAlts(

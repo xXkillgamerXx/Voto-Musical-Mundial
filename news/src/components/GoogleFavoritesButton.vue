@@ -34,7 +34,14 @@ const renderButton = async () => {
   }
 }
 
-onMounted(renderButton)
+onMounted(() => {
+  const start = () => {
+    renderButton()
+  }
+  const idle = window.requestIdleCallback
+  if (typeof idle === 'function') idle(start, { timeout: 5000 })
+  else window.setTimeout(start, 4000)
+})
 watch(() => props.locale, renderButton)
 </script>
 

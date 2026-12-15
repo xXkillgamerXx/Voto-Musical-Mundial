@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../assets/profile.css'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   checkUsername,

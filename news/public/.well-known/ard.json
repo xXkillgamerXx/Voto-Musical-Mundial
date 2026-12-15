@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "identifier": "urn:air:www.musicmundial.com:news",
+      "displayName": "Music Mundial",
+      "description": "Music, K-POP and entertainment news in English and Spanish, with Spotify, radio and YouTube charts.",
+      "type": "application/llms-txt+markdown",
+      "url": "https://www.musicmundial.com/llms.txt",
+      "representativeQueries": [
+        "latest K-pop news",
+        "Music Mundial entertainment headlines",
+        "Spotify global chart this week"
+      ]
+    }
+  ]
+}

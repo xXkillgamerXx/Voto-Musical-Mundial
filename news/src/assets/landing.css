@@ -3572,6 +3572,10 @@ html[data-theme="dark"] .notice-row:hover time {
   height: 100%;
   object-fit: cover;
   object-position: center 22%;
+}
+
+.spotlight.sliding img,
+.spotlight.sliding .spotlight-copy {
   animation: spotlight-in 0.6s ease;
 }
 
@@ -3605,7 +3609,6 @@ html[data-theme="dark"] .notice-row:hover time {
   max-width: 640px;
   margin-top: auto;
   padding: 28px 28px 26px;
-  animation: spotlight-in 0.6s ease;
   text-shadow: 0 10px 28px rgba(6, 14, 36, 0.45);
 }
 
@@ -4539,10 +4542,8 @@ html[data-theme="dark"] .news-home-ad-local {
   }
 }
 
-.home-latest.rise,
 .home-cards.rise { --d: 90ms; }
 .entertain.rise { --d: 140ms; }
-.home-rail.rise { --d: 60ms; }
 
 @media (prefers-reduced-motion: reduce) {
   .rise,
@@ -4695,6 +4696,12 @@ html[data-theme="dark"] .news-home-ad-local {
 
 .article-page .article {
   animation: article-enter 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Server-rendered pages are already on screen; a fade from opacity 0 would hide the LCP image. */
+#news-ssr .article,
+html.news-ssr-handoff .article-page .article {
+  animation: none;
 }
 
 @keyframes article-enter {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import '../assets/admin.css'
 import { computed, onMounted, onUnmounted, provide, ref, watch } from 'vue'
 import AuthDialog from './AuthDialog.vue'
 import NewsAdminAuthors from './NewsAdminAuthors.vue'

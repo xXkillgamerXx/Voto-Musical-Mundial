@@ -12,6 +12,7 @@ export const markNewsSpaReady = () => {
   if (ssr && app) {
     const height = Math.max(ssr.getBoundingClientRect().height, window.innerHeight)
     app.style.minHeight = `${Math.round(height)}px`
+    document.documentElement.classList.add('news-ssr-handoff')
   }
   document.documentElement.classList.add(READY_CLASS)
   window.requestAnimationFrame(() => {
@@ -27,12 +28,16 @@ export const handoffWhenImageReady = async (selector: string, timeoutMs = 3000) 
     markNewsSpaReady()
     return
   }
-  const img = document.querySelector<HTMLImageElement>(`#app ${selector}`)
-  if (img && !img.complete) {
+  const imgs = [`#app ${selector}`, `#news-ssr ${selector}`]
+    .map((query) => document.querySelector<HTMLImageElement>(query))
+    .filter((img): img is HTMLImageElement => Boolean(img && !img.complete))
+  if (imgs.length) {
     await Promise.race([
-      img.decode().catch(() => undefined),
+      Promise.all(imgs.map((img) => img.decode().catch(() => undefined))),
       new Promise((resolve) => window.setTimeout(resolve, timeoutMs)),
     ])
+    // Let the server image paint first so it stays the LCP element.
+    await new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)))
   }
   markNewsSpaReady()
 }

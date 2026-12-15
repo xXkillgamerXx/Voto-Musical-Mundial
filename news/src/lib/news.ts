@@ -149,7 +149,15 @@ const SIZE_SUFFIX: Record<Exclude<NewsImageSize, 'full'>, string> = {
   thumb: '-300x169',
   square: '-150x150',
   card: '-768x432',
-  hero: '-1536x864',
+  hero: '-1024x576',
+}
+
+/** Widths the API can build for /uploads images. */
+const UPLOAD_WIDTH: Record<Exclude<NewsImageSize, 'full'>, number> = {
+  thumb: 480,
+  square: 480,
+  card: 480,
+  hero: 800,
 }
 
 export const largeNewsImage = (url?: string | null) => {
@@ -158,12 +166,39 @@ export const largeNewsImage = (url?: string | null) => {
   return raw.replace(/-(?:scaled|[0-9]+x[0-9]+)(?=\.(?:jpe?g|png|webp|gif)(?:\?|#|$))/i, '')
 }
 
+/** WordPress intermediate sizes by width; the API resizer does not serve wp-content. */
+const WP_WIDTHS: Array<[number, string]> = [
+  [300, '-300x169'],
+  [768, '-768x432'],
+  [1024, '-1024x576'],
+]
+
+const wpSized = (full: string, suffix: string) => full.replace(IMAGE_EXT_RE, (_match, ext: string) => `${suffix}${ext}`)
+
 /** Pick a WP-sized URL for the UI slot; non-WP/admin/local paths stay full-size. */
+export const sizedUpload = (url?: string | null, width = 800) => {
+  const full = largeNewsImage(url).split('?')[0]
+  if (!full || !/\/uploads\//i.test(full) || !IMAGE_EXT_RE.test(full)) return full
+  if (WP_UPLOAD_RE.test(full)) {
+    const pick = WP_WIDTHS.find(([max]) => width <= max) || WP_WIDTHS[WP_WIDTHS.length - 1]!
+    return wpSized(full, pick[1])
+  }
+  return `${full}?w=${width}`
+}
+
+export const uploadSrcSet = (url?: string | null) => {
+  const full = largeNewsImage(url).split('?')[0]
+  if (!full || !/\/uploads\//i.test(full) || !IMAGE_EXT_RE.test(full)) return ''
+  if (WP_UPLOAD_RE.test(full)) return WP_WIDTHS.map(([width, suffix]) => `${wpSized(full, suffix)} ${width}w`).join(', ')
+  return [480, 800, 1200].map((width) => `${full}?w=${width} ${width}w`).join(', ')
+}
+
 export const newsImage = (url?: string | null, size: NewsImageSize = 'card') => {
   const full = largeNewsImage(url)
-  if (!full || size === 'full' || !WP_UPLOAD_RE.test(full) || !IMAGE_EXT_RE.test(full)) return full
-  const suffix = SIZE_SUFFIX[size]
-  return full.replace(IMAGE_EXT_RE, (_match, ext: string) => `${suffix}${ext}`)
+  if (!full || size === 'full' || !IMAGE_EXT_RE.test(full)) return full
+  if (WP_UPLOAD_RE.test(full)) return wpSized(full, SIZE_SUFFIX[size])
+  if (/\/uploads\//i.test(full)) return sizedUpload(full, UPLOAD_WIDTH[size])
+  return full
 }
 
 export const coverOf = (
@@ -176,9 +211,17 @@ export const coverOf = (
 export const coverErrorFallback = (event: Event) => {
   const img = event.target as HTMLImageElement | null
   if (!img?.src) return
-  const full = largeNewsImage(img.currentSrc || img.src)
+  const current = img.currentSrc || img.src
+  if (current.includes('?w=')) {
+    img.onerror = null
+    img.srcset = ''
+    img.src = current.split('?')[0]
+    return
+  }
+  const full = largeNewsImage(current)
   if (!full || full === img.src) return
   img.onerror = null
+  img.srcset = ''
   img.src = full
 }
 
@@ -290,7 +333,7 @@ export const toCategoryCard = (
   }
   return {
     href: row.href || categoryHref(locale, row.slug),
-    image: row.coverUrl || meta.fallback,
+    image: newsImage(row.coverUrl, 'card') || meta.fallback,
     title: row.name,
     sub: `${Number(row.postCount || 0).toLocaleString(locale === 'en' ? 'en' : 'es')} ${t(locale, 'notesCount')}`,
     icon: meta.icon,

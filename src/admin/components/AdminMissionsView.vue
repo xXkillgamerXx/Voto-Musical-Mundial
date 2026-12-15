@@ -293,7 +293,9 @@ const missionTemplates = [
   {
     category: "daily",
     title: "Abrir la app",
-    description: "Abre la app durante el dia.",
+    titleEn: "Open the app",
+    description: "Abre la app durante el dia para reclamar tus puntos diarios.",
+    descriptionEn: "Open the app during the day to claim your daily points.",
     type: "daily_open",
     target: 1,
     rewardPoints: 5,
@@ -302,7 +304,9 @@ const missionTemplates = [
   {
     category: "daily",
     title: "Iniciar sesion diariamente",
+    titleEn: "Daily sign-in",
     description: "Entra con tu cuenta una vez al dia.",
+    descriptionEn: "Sign in with your account once a day.",
     type: "daily_login",
     target: 1,
     rewardPoints: 5,
@@ -311,7 +315,9 @@ const missionTemplates = [
   {
     category: "daily",
     title: "Completar 7 dias seguidos",
+    titleEn: "Complete a 7-day streak",
     description: "Manten una racha de 7 dias consecutivos.",
+    descriptionEn: "Keep a streak of 7 consecutive days.",
     type: "daily_streak",
     target: 7,
     rewardPoints: 100,
@@ -320,7 +326,9 @@ const missionTemplates = [
   {
     category: "daily",
     title: "Ver las votaciones del dia",
+    titleEn: "Check today’s polls",
     description: "Revisa las votaciones disponibles hoy.",
+    descriptionEn: "Browse the polls available today.",
     type: "daily_view_polls",
     target: 1,
     rewardPoints: 10,
@@ -329,7 +337,9 @@ const missionTemplates = [
   {
     category: "daily",
     title: "Participar en una encuesta",
+    titleEn: "Join a poll",
     description: "Participa en una encuesta activa.",
+    descriptionEn: "Take part in an active poll.",
     type: "daily_poll",
     target: 1,
     rewardPoints: 15,
@@ -589,7 +599,9 @@ const templatePayload = (template, index) => {
         : [];
   return {
     title: template.title,
+    titleEn: template.titleEn || "",
     description: template.description,
+    descriptionEn: template.descriptionEn || "",
     category: template.category,
     type: template.type,
     actionUrl,
@@ -597,6 +609,7 @@ const templatePayload = (template, index) => {
     visitUrls: template.type === "visit_page" ? visitUrls : undefined,
     target: template.target,
     rewardPoints: template.rewardPoints,
+    frequency: template.category === "daily" ? "daily" : template.frequency || "once",
     icon: template.icon,
     order: missions.value.length + index + 1,
     active: true,

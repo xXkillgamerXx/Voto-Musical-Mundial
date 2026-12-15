@@ -87,7 +87,7 @@ const newsMissions = computed(() =>
     .map((mission) => {
       const target = Math.max(1, Number(mission.target || 1))
       const progress = Math.min(target, Number(mission.progress || 0))
-      const done = Boolean(mission.completedAt || mission.rewardedAt || progress >= target)
+      const done = progress >= target
       return {
         id: String(mission.id),
         type: String(mission.type),

@@ -9,7 +9,13 @@ import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { serialize } from '../../common/serialize';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { MISSION_VISIT_TYPES, MissionProgressService } from './mission-progress.service';
+import {
+  MISSION_VISIT_TYPES,
+  MissionProgressService,
+  completionOutOfPeriod,
+  missionFrequency,
+  periodTtlSeconds,
+} from './mission-progress.service';
 
 const VISIT_SESSION_TTL_SECONDS = 24 * 60 * 60;
 const VISIT_PAGES_TTL_SECONDS = 7 * 24 * 60 * 60;
@@ -33,7 +39,15 @@ const asRecord = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 
-const withMissionLocales = <T extends { title: string; description: string | null; metadata?: unknown; actionUrl?: string | null }>(
+const withMissionLocales = <
+  T extends {
+    title: string;
+    description: string | null;
+    type?: string | null;
+    metadata?: unknown;
+    actionUrl?: string | null;
+  },
+>(
   mission: T,
 ) => {
   const metadata = asRecord(mission.metadata);
@@ -41,12 +55,21 @@ const withMissionLocales = <T extends { title: string; description: string | nul
   const descriptionEn = String(metadata.descriptionEn || metadata.description_en || '').trim();
   const visitConfig = buildVisitConfig(mission.actionUrl, metadata);
 
+  const frequencyRaw = String(metadata.frequency || '').trim().toLowerCase();
+  const frequency =
+    frequencyRaw === 'daily' || frequencyRaw === 'weekly' || frequencyRaw === 'once'
+      ? frequencyRaw
+      : String(mission.type || '').startsWith('daily_')
+        ? 'daily'
+        : 'once';
+
   return {
     ...mission,
     titleEs: mission.title,
     descriptionEs: mission.description || '',
     titleEn,
     descriptionEn,
+    frequency,
     visitMode: visitConfig.mode,
     visitUrls: visitConfig.urls,
     dwellSeconds: visitConfig.dwellSeconds,
@@ -142,21 +165,45 @@ export class MissionsService {
 
     const rows = await Promise.all(
       missions.map(async (mission) => {
-        const completion = mission.completions[0] || null;
+        let completion = mission.completions[0] || null;
         const { completions, ...missionData } = mission;
         const localized = localizeMission(withMissionLocales(missionData), lang);
-        let progress = completion?.progress || 0;
+        const frequency = missionFrequency(mission);
+        const target = Math.max(1, Number(mission.target || 1));
 
-        if ((mission.type === 'visit_page' || mission.type === 'read_news') && !completion?.rewardedAt) {
+        if (completion && completionOutOfPeriod(frequency, completion)) {
+          completion = await this.prisma.missionCompletion.update({
+            where: { id: completion.id },
+            data: { progress: 0, completedAt: null, rewardedAt: null },
+          });
+          if (mission.type === 'visit_page' || mission.type === 'read_news') {
+            await this.redis.client.del(this.visitPagesKey(mission.id, userId));
+          }
+        }
+
+        // Target raised after a prior reward: reopen until progress catches up.
+        if (completion?.rewardedAt && Number(completion.progress || 0) < target) {
+          completion = await this.prisma.missionCompletion.update({
+            where: { id: completion.id },
+            data: { completedAt: null, rewardedAt: null },
+          });
+        }
+
+        let progress = Number(completion?.progress || 0);
+        const rewarded = Boolean(completion?.rewardedAt);
+
+        if ((mission.type === 'visit_page' || mission.type === 'read_news') && !rewarded) {
           const uniquePages = await this.redis.client.scard(this.visitPagesKey(mission.id, userId));
           progress = Math.max(progress, Number(uniquePages || 0));
         }
 
+        const done = progress >= target;
         return {
           ...localized,
-          progress,
-          completedAt: completion?.completedAt || null,
-          rewardedAt: completion?.rewardedAt || null,
+          frequency,
+          progress: Math.min(target, progress),
+          completedAt: done ? completion?.completedAt || null : null,
+          rewardedAt: done ? completion?.rewardedAt || null : null,
         };
       }),
     );
@@ -310,7 +357,23 @@ export class MissionsService {
     }> = [];
 
     for (const mission of missions) {
-      if (mission.completions[0]?.rewardedAt) {
+      const frequency = missionFrequency(mission);
+      let completion = mission.completions[0] || null;
+      if (completion && completionOutOfPeriod(frequency, completion)) {
+        completion = await this.prisma.missionCompletion.update({
+          where: { id: completion.id },
+          data: { progress: 0, completedAt: null, rewardedAt: null },
+        });
+        await this.redis.client.del(this.visitPagesKey(mission.id, userId));
+      }
+      const target = Math.max(1, Number(mission.target || 1));
+      if (completion?.rewardedAt && Number(completion.progress || 0) < target) {
+        completion = await this.prisma.missionCompletion.update({
+          where: { id: completion.id },
+          data: { completedAt: null, rewardedAt: null },
+        });
+      }
+      if (completion?.rewardedAt && Number(completion.progress || 0) >= target) {
         continue;
       }
 
@@ -560,8 +623,22 @@ export class MissionsService {
     }
 
     const setKey = this.visitPagesKey(mission.id, userId);
+    const frequency = missionFrequency(mission);
+    const existing = await this.prisma.missionCompletion.findUnique({
+      where: { missionId_userId: { missionId: mission.id, userId } },
+    });
+    if (existing && completionOutOfPeriod(frequency, existing)) {
+      await this.prisma.missionCompletion.update({
+        where: { id: existing.id },
+        data: { progress: 0, completedAt: null, rewardedAt: null },
+      });
+      await this.redis.client.del(setKey);
+    }
     const added = await this.redis.client.sadd(setKey, key);
-    await this.redis.client.expire(setKey, VISIT_PAGES_TTL_SECONDS);
+    await this.redis.client.expire(
+      setKey,
+      frequency === 'once' ? VISIT_PAGES_TTL_SECONDS : periodTtlSeconds(frequency),
+    );
     const uniqueCount = Number(await this.redis.client.scard(setKey));
     const result = await this.awardMission(mission, userId, {
       progress: uniqueCount,
@@ -586,6 +663,8 @@ export class MissionsService {
     mission: {
       id: bigint;
       title: string;
+      type?: string | null;
+      metadata?: unknown;
       rewardPoints: number;
       target: number;
     },
@@ -593,20 +672,36 @@ export class MissionsService {
     options: { progress?: number; forceComplete?: boolean } = {},
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
-      const existing = await tx.missionCompletion.findUnique({
+      let existing = await tx.missionCompletion.findUnique({
         where: { missionId_userId: { missionId: mission.id, userId } },
       });
+      const frequency = missionFrequency(mission);
+      const target = Math.max(1, Number(mission.target || 1));
 
-      if (existing?.rewardedAt) {
+      if (existing && completionOutOfPeriod(frequency, existing)) {
+        existing = await tx.missionCompletion.update({
+          where: { id: existing.id },
+          data: { progress: 0, completedAt: null, rewardedAt: null },
+        });
+      }
+
+      if (existing?.rewardedAt && Number(existing.progress || 0) < target) {
+        existing = await tx.missionCompletion.update({
+          where: { id: existing.id },
+          data: { completedAt: null, rewardedAt: null },
+        });
+      }
+
+      if (existing?.rewardedAt && Number(existing.progress || 0) >= target) {
         return { completion: existing, awarded: false, pointsAfter: null };
       }
 
       const nextProgress = Math.min(
-        mission.target,
+        target,
         Math.max(
           1,
           options.forceComplete
-            ? mission.target
+            ? target
             : Number(options.progress ?? (existing?.progress || 0) + 1),
         ),
       );
@@ -624,7 +719,7 @@ export class MissionsService {
             },
           });
 
-      if (nextProgress < mission.target) {
+      if (nextProgress < target) {
         return { completion, awarded: false, pointsAfter: null };
       }
 
@@ -652,7 +747,7 @@ export class MissionsService {
       const updatedCompletion = await tx.missionCompletion.update({
         where: { id: completion.id },
         data: {
-          progress: mission.target,
+          progress: target,
           completedAt: new Date(),
           rewardedAt: new Date(),
         },

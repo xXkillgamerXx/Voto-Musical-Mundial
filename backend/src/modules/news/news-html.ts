@@ -170,8 +170,13 @@ export const ensureImageLayout = (html: string) => {
       if (!hasAttr(attrs, 'height')) attrs += ` height="${height}"`
     }
     if (!hasAttr(attrs, 'decoding')) attrs += ' decoding="async"'
+    // The cover is the LCP image. Body photos stay eager for the first one and
+    // lazy after that, without a second fetchpriority that steals the cover.
     if (index > 1 && !hasAttr(attrs, 'loading')) attrs += ' loading="lazy"'
-    if (index === 1 && !hasAttr(attrs, 'fetchpriority')) attrs += ' fetchpriority="high"'
+    if (/\/uploads\//i.test(src) && !/wp-content\/uploads\//i.test(src) && /\.(?:jpe?g|png|webp)(?:$|[?#])/i.test(src) && !/[?&]w=\d+/i.test(src)) {
+      const sized = src.includes('?') ? `${src}&w=800` : `${src}?w=800`
+      attrs = attrs.replace(src, sized)
+    }
     return `<img${attrs.replace(/\s+/g, ' ').trim() ? ` ${attrs.replace(/\s+/g, ' ').trim()}` : ''}>`
   })
 }

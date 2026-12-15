@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { coverErrorFallback } from '../lib/news'
+
 defineProps<{
   card: {
     href: string
@@ -13,7 +15,7 @@ defineProps<{
 
 <template>
   <a class="cats-card" :href="card.href" :data-tone="card.tone">
-    <img :src="card.image" :alt="card.title" />
+    <img :src="card.image" :alt="card.title" loading="lazy" decoding="async" @error="coverErrorFallback" />
     <span class="cats-body">
       <span class="cats-ico">
         <svg v-if="card.icon === 'news'" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h8l4 4v14H7z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M15 3v5h5M9 12h6M9 16h6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>

@@ -243,10 +243,11 @@ export class NewsPagesController {
       jsonLd?: string;
     },
     shell: string,
+    bootJson = '',
   ) {
     const indexHtml = loadNewsIndexHtml();
     if (!indexHtml) return res.status(503).end();
-    const html = paintListingIndex(
+    let html = paintListingIndex(
       indexHtml,
       {
         locale: head.locale,
@@ -258,7 +259,11 @@ export class NewsPagesController {
         jsonLd: head.jsonLd,
       },
       shell,
+      Boolean(bootJson),
     );
+    if (bootJson) {
+      html = html.replace('</body>', `<script id="news-home-feed" type="application/json">${bootJson}</script>\n</body>`);
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', cache);
     return res.status(status).send(html);
@@ -274,6 +279,7 @@ export class NewsPagesController {
       meta: [item.authorName ? `${locale === 'es' ? 'Por' : 'By'} ${stripHtml(item.authorName)}` : '', formatDate(item.publishedAt, locale)]
         .filter(Boolean)
         .join(' · '),
+      date: formatDate(item.publishedAt, locale),
     })).filter((item) => item.href && item.title);
   }
 
@@ -322,6 +328,8 @@ export class NewsPagesController {
       .filter((item) => item.href && item.name)
       .slice(0, 16);
     const listed = sections.flatMap((item) => item.cards);
+    const [lead] = this.cards(feed.spotlight, origin, locale, 1);
+    const latest = this.cards(feed.cards, origin, locale, 6);
     return this.paint(
       res,
       200,
@@ -342,7 +350,10 @@ export class NewsPagesController {
         homeHref,
         categories,
         sections,
+        lead,
+        latest,
       }),
+      JSON.stringify({ locale, at: Date.now(), feed }).replace(/</g, '\\u003c'),
     );
   }
 

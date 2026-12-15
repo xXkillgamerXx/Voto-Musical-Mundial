@@ -156,7 +156,8 @@ const missions = computed(() => {
       const currentProgress = mission.type === 'daily_streak'
         ? Math.max(savedProgress, Math.min(target, Number(userProfile.value?.dailyRewardStreak || 0)))
         : Math.min(target, savedProgress)
-      const done = Boolean(mission.completedAt || mission.rewardedAt || currentProgress >= target)
+      // Solo progreso >= meta. Timestamps viejos no cuentan (p. ej. meta subida 10→20).
+      const done = currentProgress >= target
       const type = mission.type || 'manual'
       const title = stripHtml(mission.title || 'Mision')
       const actionUrl = mission.actionUrl || mission.url || ''
@@ -291,11 +292,6 @@ const requestLoginForMissions = () => {
   window.dispatchEvent(new CustomEvent('vmm:open-auth', { detail: { reason: 'missions' } }))
 }
 const openMissionModal = (mission) => {
-  if (!isLoggedIn()) {
-    requestLoginForMissions()
-    return
-  }
-
   actionMessage.value = ''
   missionActionInProgress.value = false
   missionActionCountdown.value = 0
@@ -537,11 +533,7 @@ const syncMissionFromServer = async (mission, wasDone) => {
 
   const target = Math.max(1, Number(updated.target || mission.target || 1))
   const current = Math.min(target, Number(updated.progress || 0))
-  const done = Boolean(
-    updated.rewardedAt
-    || updated.completedAt
-    || current >= target,
-  )
+  const done = current >= target
 
   mission.progress = `${current}/${target}`
   mission.percent = Math.round((current / target) * 100)
@@ -574,6 +566,11 @@ const syncMissionFromServer = async (mission, wasDone) => {
 
 const performMissionAction = async (mission) => {
   if (!mission || missionActionInProgress.value) {
+    return
+  }
+
+  if (!isLoggedIn()) {
+    requestLoginForMissions()
     return
   }
 
@@ -703,11 +700,7 @@ const performMissionAction = async (mission) => {
         dbMissions.value = Array.isArray(rows) ? rows : []
         const updated = dbMissions.value.find((item) => String(item.id) === String(mission.id))
         const current = Math.min(target, Number(updated?.progress || 0))
-        const done = Boolean(
-          updated?.rewardedAt
-          || updated?.completedAt
-          || current >= Number(updated?.target || target),
-        )
+        const done = current >= Number(updated?.target || target)
 
         mission.progress = `${current}/${target}`
         mission.percent = Math.round((current / target) * 100)
@@ -1215,6 +1208,12 @@ onUnmounted(() => {
         <h3 class="relative mt-4 min-h-12 text-[15px] font-black leading-snug text-white sm:text-base">
           {{ mission.title || $t(mission.titleKey) }}
         </h3>
+        <p
+          v-if="missionText(mission)"
+          class="relative mt-2 line-clamp-3 text-sm font-bold leading-5 text-slate-400"
+        >
+          {{ missionText(mission) }}
+        </p>
 
         <div class="relative mt-auto pt-5">
           <div class="mb-3.5 flex items-center gap-2.5">

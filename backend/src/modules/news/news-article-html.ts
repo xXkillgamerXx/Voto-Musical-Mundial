@@ -1,6 +1,33 @@
 import { existsSync, readFileSync, statSync } from 'fs';
 import { join } from 'path';
 
+/** WordPress intermediate sizes by width; the API resizer does not serve wp-content. */
+const WP_WIDTHS: Array<[number, string]> = [
+  [300, '-300x169'],
+  [768, '-768x432'],
+  [1024, '-1024x576'],
+];
+
+export const sizedCover = (url: string, width: number) => {
+  const full = String(url || '').split('?')[0];
+  if (!/\/uploads\//i.test(full) || !/\.(?:jpe?g|png|webp|gif)$/i.test(full)) return full;
+  if (/wp-content\/uploads\//i.test(full)) {
+    const pick = WP_WIDTHS.find(([max]) => width <= max) || WP_WIDTHS[WP_WIDTHS.length - 1];
+    return full
+      .replace(/-(?:scaled|[0-9]+x[0-9]+)(?=\.(?:jpe?g|png|webp|gif)$)/i, '')
+      .replace(/(\.(?:jpe?g|png|webp|gif))$/i, `${pick[1]}$1`);
+  }
+  return `${full}?w=${width}`;
+};
+
+const coverSrcSet = (url: string) => {
+  if (!/\/uploads\//i.test(url)) return '';
+  if (/wp-content\/uploads\//i.test(url)) {
+    return WP_WIDTHS.map(([width]) => `${sizedCover(url, width)} ${width}w`).join(', ');
+  }
+  return [480, 800, 1200].map((width) => `${sizedCover(url, width)} ${width}w`).join(', ');
+};
+
 export type ArticleHead = {
   locale: 'es' | 'en';
   ogType?: 'article' | 'profile' | 'website';
@@ -33,6 +60,7 @@ export type ArticleBody = {
   excerpt?: string;
   author?: string;
   authorHref?: string;
+  authorImage?: string;
   byLabel?: string;
   publishedLabel?: string;
   publishedIso?: string;
@@ -117,7 +145,7 @@ const rankMathBlock = (head: ArticleHead) => {
     tags,
     head.section ? `    <meta property="article:section" content="${head.section}">` : '',
     head.image
-      ? `    <link rel="preload" as="image" href="${head.image}" fetchpriority="high">`
+      ? `    <link rel="preload" as="image" href="${sizedCover(head.image, 800)}"${coverSrcSet(head.image) ? ` imagesrcset="${coverSrcSet(head.image)}" imagesizes="(max-width: 900px) 100vw, 820px"` : ''} fetchpriority="high">`
       : '',
     `    <meta property="og:image" content="${head.image}">`,
     `    <meta property="og:image:secure_url" content="${head.image}">`,
@@ -167,6 +195,9 @@ export const renderArticleBody = (body: ArticleBody) => {
   const author = body.authorHref
     ? `<a href="${body.authorHref}">${body.author}</a>`
     : body.author || '';
+  const avatar = body.authorImage
+    ? `<span class="article-author-avatar" aria-hidden="true"><img src="${sizedCover(body.authorImage, 96)}" alt="" width="28" height="28" decoding="async" fetchpriority="low"></span>`
+    : '';
   const crumbs = [
     `<a href="${homeHref}">Music Mundial</a>`,
     body.categoryName
@@ -246,7 +277,7 @@ export const renderArticleBody = (body: ArticleBody) => {
           <h1>${body.title}</h1>
           ${body.dek ? `<h2 class="article-dek">${body.dek}</h2>` : ''}
           <p class="article-meta">
-            ${author ? `<span class="article-by">${byLabel} ${author}</span>` : ''}
+            ${author ? `<span class="article-by">${avatar}${byLabel} ${author}</span>` : ''}
             ${
               body.publishedLabel
                 ? `<span> · <time datetime="${body.publishedIso || ''}">${body.publishedLabel}</time></span>`
@@ -255,7 +286,7 @@ export const renderArticleBody = (body: ArticleBody) => {
           </p>
           ${
             body.image
-              ? `<figure class="article-cover"><img src="${body.image}" alt="${body.imageAlt || body.title}" width="1600" height="900" fetchpriority="high" decoding="async">${
+              ? `<figure class="article-cover"><img src="${sizedCover(body.image, 800)}"${coverSrcSet(body.image) ? ` srcset="${coverSrcSet(body.image)}" sizes="(max-width: 900px) 100vw, 820px"` : ''} alt="${body.imageAlt || body.title}" width="1600" height="900" fetchpriority="high" decoding="async">${
                   body.imageCaption
                     ? `<figcaption>${body.imageCaption}</figcaption>`
                     : ''
@@ -349,7 +380,7 @@ export const injectNewsSsr = (html: string, shell: string, visible = false) => {
   if (!out.includes('news-ssr-hide')) {
     const css = visible
       ? 'html:not(.news-spa-ready) #app{display:none}html.news-spa-ready #news-ssr{display:none}'
-      : '#news-ssr{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;clip-path:inset(50%)!important;white-space:nowrap!important;border:0!important}';
+      : '#news-ssr{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;clip-path:inset(50%)!important;white-space:nowrap!important;border:0!important}#news-ssr img[loading=lazy]{display:none!important}';
     out = out.replace(
       '</head>',
       `    <style id="news-ssr-hide">${css}</style>\n  </head>`,
